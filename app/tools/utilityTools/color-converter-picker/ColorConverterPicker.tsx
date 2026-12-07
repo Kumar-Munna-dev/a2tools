@@ -1,265 +1,223 @@
 "use client";
 
-import React, { useState } from "react";
-import { motion } from "framer-motion";
-import { Copy, RefreshCcw, Droplet, Palette } from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useMemo, useState } from "react";
+import { Shuffle } from "lucide-react";
+import { CopyButton, Panel } from "@/app/components/ui/tool-ui";
 
-/* ---------------------- Utilities ---------------------- */
-async function copyToClipboard(text: string) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      return true;
-    }
-  } catch {
-    return false;
-  }
-}
+type RGB = { r: number; g: number; b: number; a: number };
+const clamp = (v: number, lo = 0, hi = 255) => Math.min(hi, Math.max(lo, v));
+const toHex = (n: number) => Math.round(n).toString(16).padStart(2, "0");
+const rgbToHex = ({ r, g, b, a }: RGB) => `#${toHex(r)}${toHex(g)}${toHex(b)}${a < 1 ? toHex(a * 255) : ""}`.toUpperCase();
 
-function hexToRgb(hex: string) {
-  hex = hex.replace("#", "").trim();
-  if (hex.length === 3)
-    hex = hex.split("").map((c) => c + c).join("");
-  if (hex.length !== 6) throw new Error("Invalid HEX code");
-  const num = parseInt(hex, 16);
-  const r = (num >> 16) & 255;
-  const g = (num >> 8) & 255;
-  const b = num & 255;
-  return { r, g, b };
-}
-
-function rgbToHex(r: number, g: number, b: number) {
-  return (
-    "#" +
-    [r, g, b]
-      .map((x) => {
-        const hex = x.toString(16);
-        return hex.length === 1 ? "0" + hex : hex;
-      })
-      .join("")
-      .toUpperCase()
-  );
-}
-
-function rgbToHsl(r: number, g: number, b: number) {
-  (r /= 255), (g /= 255), (b /= 255);
+function rgbToHsl({ r, g, b }: RGB) {
+  r /= 255; g /= 255; b /= 255;
   const max = Math.max(r, g, b), min = Math.min(r, g, b);
-  let h: number = 0, s: number, l = (max + min) / 2;
-  if (max === min) h = s = 0;
-  else {
+  let h = 0, s = 0;
+  const l = (max + min) / 2;
+  if (max !== min) {
     const d = max - min;
     s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
-    switch (max) {
-      case r: h = (g - b) / d + (g < b ? 6 : 0); break;
-      case g: h = (b - r) / d + 2; break;
-      case b: h = (r - g) / d + 4; break;
-    }
-    h /= 6;
+    h = max === r ? (g - b) / d + (g < b ? 6 : 0) : max === g ? (b - r) / d + 2 : (r - g) / d + 4;
+    h *= 60;
   }
-  return { h: Math.round(h * 360), s: Math.round(s * 100), l: Math.round(l * 100) };
+  return { h, s: s * 100, l: l * 100 };
 }
-
-function hslToRgb(h: number, s: number, l: number) {
-  s /= 100;
-  l /= 100;
-  const c = (1 - Math.abs(2 * l - 1)) * s;
-  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
-  const m = l - c / 2;
-  let r = 0, g = 0, b = 0;
-  if (0 <= h && h < 60) [r, g, b] = [c, x, 0];
-  else if (h < 120) [r, g, b] = [x, c, 0];
-  else if (h < 180) [r, g, b] = [0, c, x];
-  else if (h < 240) [r, g, b] = [0, x, c];
-  else if (h < 300) [r, g, b] = [x, 0, c];
-  else[r, g, b] = [c, 0, x];
-  return { r: Math.round((r + m) * 255), g: Math.round((g + m) * 255), b: Math.round((b + m) * 255) };
+function hslToRgb(h: number, s: number, l: number, a = 1): RGB {
+  s /= 100; l /= 100;
+  const k = (n: number) => (n + h / 30) % 12;
+  const f = (n: number) => l - s * Math.min(l, 1 - l) * Math.max(-1, Math.min(k(n) - 3, Math.min(9 - k(n), 1)));
+  return { r: f(0) * 255, g: f(8) * 255, b: f(4) * 255, a };
 }
+function rgbToHsv({ r, g, b }: RGB) {
+  r /= 255; g /= 255; b /= 255;
+  const max = Math.max(r, g, b), d = max - Math.min(r, g, b);
+  const h = rgbToHsl({ r: r * 255, g: g * 255, b: b * 255, a: 1 }).h;
+  return { h, s: max ? (d / max) * 100 : 0, v: max * 100 };
+}
+function rgbToCmyk({ r, g, b }: RGB) {
+  const k = 1 - Math.max(r, g, b) / 255;
+  if (k === 1) return { c: 0, m: 0, y: 0, k: 100 };
+  return { c: ((1 - r / 255 - k) / (1 - k)) * 100, m: ((1 - g / 255 - k) / (1 - k)) * 100, y: ((1 - b / 255 - k) / (1 - k)) * 100, k: k * 100 };
+}
+const lum = ({ r, g, b }: RGB) => {
+  const ch = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b);
+};
+const contrast = (a: RGB, b: RGB) => {
+  const [x, y] = [lum(a), lum(b)].sort((p, q) => q - p);
+  return (x + 0.05) / (y + 0.05);
+};
 
-/* ---------------------- Component ---------------------- */
-export default function ColorConverterPicker() {
-  const [hex, setHex] = useState("#FF5733");
-  const [rgb, setRgb] = useState("rgb(255, 87, 51)");
-  const [hsl, setHsl] = useState("hsl(14, 100%, 60%)");
-  const [copied, setCopied] = useState<string | null>(null);
-
-  const updateFromHex = (value: string) => {
-    try {
-      const { r, g, b } = hexToRgb(value);
-      setRgb(`rgb(${r}, ${g}, ${b})`);
-      const { h, s, l } = rgbToHsl(r, g, b);
-      setHsl(`hsl(${h}, ${s}%, ${l}%)`);
-      setHex(value);
-    } catch { }
-  };
-
-  const updateFromRgb = (value: string) => {
-    try {
-      const parts = value.match(/\d+/g);
-      if (!parts || parts.length < 3) throw new Error();
-      const [r, g, b] = parts.map(Number);
-      setHex(rgbToHex(r, g, b));
-      const { h, s, l } = rgbToHsl(r, g, b);
-      setHsl(`hsl(${h}, ${s}%, ${l}%)`);
-      setRgb(value);
-    } catch { }
-  };
-
-  const updateFromHsl = (value: string) => {
-    try {
-      const parts = value.match(/\d+/g);
-      if (!parts || parts.length < 3) throw new Error();
-      const [h, s, l] = parts.map(Number);
-      const { r, g, b } = hslToRgb(h, s, l);
-      setRgb(`rgb(${r}, ${g}, ${b})`);
-      setHex(rgbToHex(r, g, b));
-      setHsl(value);
-    } catch { }
-  };
-
-  const handleCopy = async (text: string, label: string) => {
-    const ok = await copyToClipboard(text);
-    if (ok) {
-      setCopied(label);
-      setTimeout(() => setCopied(null), 1500);
+function parse(input: string): RGB | null {
+  const s = input.trim().toLowerCase();
+  let m = s.match(/^#?([0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/);
+  if (m) {
+    let h = m[1];
+    if (h.length <= 4) h = [...h].map((c) => c + c).join("");
+    return { r: parseInt(h.slice(0, 2), 16), g: parseInt(h.slice(2, 4), 16), b: parseInt(h.slice(4, 6), 16), a: h.length === 8 ? parseInt(h.slice(6, 8), 16) / 255 : 1 };
+  }
+  m = s.match(/^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+  if (m) return { r: clamp(+m[1]), g: clamp(+m[2]), b: clamp(+m[3]), a: m[4] ? (m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]) : 1 };
+  m = s.match(/^hsla?\(\s*([\d.]+)(?:deg)?[\s,]+([\d.]+)%?[\s,]+([\d.]+)%?(?:[\s,/]+([\d.]+%?))?\s*\)$/);
+  if (m) return hslToRgb(+m[1], +m[2], +m[3], m[4] ? (m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4]) : 1);
+  if (typeof document !== "undefined") {
+    const ctx = document.createElement("canvas").getContext("2d");
+    if (ctx) {
+      ctx.fillStyle = "#010203";
+      ctx.fillStyle = s;
+      if (ctx.fillStyle !== "#010203" || s === "#010203") return parse(ctx.fillStyle as string);
     }
+  }
+  return null;
+}
+
+export default function ColorConverterPicker() {
+  const [rgb, setRgb] = useState<RGB>({ r: 79, g: 70, b: 229, a: 1 });
+  const [text, setText] = useState("#4F46E5");
+  const [invalid, setInvalid] = useState(false);
+
+  const update = (c: RGB, t?: string) => {
+    setRgb(c);
+    setText(t ?? rgbToHex(c));
+    setInvalid(false);
   };
 
-  const reset = () => updateFromHex("#FF5733");
+  const v = useMemo(() => {
+    const hsl = rgbToHsl(rgb), hsv = rgbToHsv(rgb), cmyk = rgbToCmyk(rgb);
+    const R = Math.round;
+    const alpha = rgb.a < 1 ? `, ${+rgb.a.toFixed(2)}` : "";
+    return {
+      hsl,
+      formats: [
+        ["HEX", rgbToHex(rgb)],
+        ["RGB", `rgb${alpha ? "a" : ""}(${R(rgb.r)}, ${R(rgb.g)}, ${R(rgb.b)}${alpha})`],
+        ["HSL", `hsl${alpha ? "a" : ""}(${R(hsl.h)}, ${R(hsl.s)}%, ${R(hsl.l)}%${alpha})`],
+        ["HSV", `hsv(${R(hsv.h)}, ${R(hsv.s)}%, ${R(hsv.v)}%)`],
+        ["CMYK", `cmyk(${R(cmyk.c)}%, ${R(cmyk.m)}%, ${R(cmyk.y)}%, ${R(cmyk.k)}%)`],
+        ["CSS var", `--color-primary: ${rgbToHex(rgb)};`],
+        ["Tailwind", `bg-[${rgbToHex(rgb)}]`],
+      ] as [string, string][],
+      white: contrast(rgb, { r: 255, g: 255, b: 255, a: 1 }),
+      black: contrast(rgb, { r: 0, g: 0, b: 0, a: 1 }),
+    };
+  }, [rgb]);
+
+  const shades = useMemo(() => [95, 85, 75, 65, 55, 45, 35, 25, 15].map((l) => hslToRgb(v.hsl.h, v.hsl.s, l)), [v.hsl.h, v.hsl.s]);
+  const harmonies = useMemo(
+    () => ([
+      ["Complementary", [0, 180]],
+      ["Analogous", [-30, 0, 30]],
+      ["Triadic", [0, 120, 240]],
+      ["Split", [0, 150, 210]],
+    ] as [string, number[]][]).map(([n, offs]) => [n, offs.map((o) => hslToRgb((v.hsl.h + o + 360) % 360, v.hsl.s, v.hsl.l))] as const),
+    [v.hsl]
+  );
+
+  const grade = (c: number) => (c >= 7 ? "AAA" : c >= 4.5 ? "AA" : c >= 3 ? "AA Large" : "Fail");
+  const fg = v.white > v.black ? "#fff" : "#000";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 25 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-    >
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6">
-          Color Converter & Picker – Convert and Pick Colors Instantly
-        </h1>
-
-        {/* Picker + Preview */}
-        <div className="flex flex-col items-center mb-8 space-y-3">
-          <input
-            type="color"
-            value={hex}
-            onChange={(e) => updateFromHex(e.target.value)}
-            className="w-24 h-24 rounded-full border-4 shadow-md cursor-pointer"
-          />
-          <div
-            className="w-full h-16 rounded-xl border border-gray-300 dark:border-slate-700 shadow-inner transition-all"
-            style={{ backgroundColor: hex }}
-          ></div>
-        </div>
-
-        {/* Input Fields */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
-          {/* HEX */}
-          <div className="flex flex-col p-4 rounded-xl border">
-            <label className="text-sm font-semibold mb-1 ">
-              HEX
-            </label>
-            <input
-              value={hex}
-              onChange={(e) => updateFromHex(e.target.value)}
-              className="w-full text-center p-2 rounded border border-slate-200 font-mono"
-            />
-            <button
-              onClick={() => handleCopy(hex, "HEX")}
-              className="mt-2 text-sm px-3 py-1 bg-indigo-600 text-white rounded-full"
-            >
-              <Copy className="inline h-4 w-4 mr-1" />
-              {copied === "HEX" ? "Copied" : "Copy"}
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
+      <div className="space-y-6">
+        <div className="card overflow-hidden">
+          <div className="flex h-44 items-end justify-between p-5 transition-colors" style={{ background: `rgba(${rgb.r},${rgb.g},${rgb.b},${rgb.a})`, color: fg }}>
+            <span className="font-mono text-2xl font-bold">{rgbToHex(rgb)}</span>
+            <button type="button" onClick={() => update({ r: Math.random() * 255, g: Math.random() * 255, b: Math.random() * 255, a: 1 })} className="rounded-xl bg-black/15 p-2 backdrop-blur hover:bg-black/25" aria-label="Random color">
+              <Shuffle className="h-5 w-5" />
             </button>
           </div>
-
-          {/* RGB */}
-          <div className="flex flex-col p-4 border rounded-xl">
-            <label className="text-sm font-semibold mb-1">
-              RGB
-            </label>
-            <input
-              value={rgb}
-              onChange={(e) => updateFromRgb(e.target.value)}
-              className="w-full text-center p-2 rounded border border-gray-300 font-mono"
-            />
-            <button
-              onClick={() => handleCopy(rgb, "RGB")}
-              className="mt-2 text-sm px-3 py-1 bg-green-600 text-white rounded-full"
-            >
-              <Copy className="inline h-4 w-4 mr-1" />
-              {copied === "RGB" ? "Copied" : "Copy"}
-            </button>
-          </div>
-
-          {/* HSL */}
-          <div className="flex flex-col p-4 border rounded-xl">
-            <label className="text-sm font-semibold mb-1">
-              HSL
-            </label>
-            <input
-              value={hsl}
-              onChange={(e) => updateFromHsl(e.target.value)}
-              className="w-full text-center p-2 rounded border border-gray-300 font-mono"
-            />
-            <button
-              onClick={() => handleCopy(hsl, "HSL")}
-              className="mt-2 text-sm px-3 py-1 bg-purple-600 text-white rounded-full"
-            >
-              <Copy className="inline h-4 w-4 mr-1" />
-              {copied === "HSL" ? "Copied" : "Copy"}
-            </button>
+          <div className="space-y-4 p-5">
+            <div className="flex gap-3">
+              <label className="relative h-11 w-14 shrink-0 cursor-pointer overflow-hidden rounded-xl border border-slate-300 dark:border-slate-700" style={{ background: rgbToHex({ ...rgb, a: 1 }) }}>
+                <span className="sr-only">Pick a color</span>
+                <input type="color" value={rgbToHex({ ...rgb, a: 1 }).toLowerCase()} onChange={(e) => update({ ...parse(e.target.value)!, a: rgb.a })} className="absolute inset-0 h-full w-full cursor-pointer opacity-0" />
+              </label>
+              <div className="flex-1">
+                <label htmlFor="color-in" className="sr-only">Color value</label>
+                <input
+                  id="color-in"
+                  value={text}
+                  onChange={(e) => {
+                    setText(e.target.value);
+                    const p = parse(e.target.value);
+                    setInvalid(!p);
+                    if (p) setRgb(p);
+                  }}
+                  className={`input font-mono ${invalid ? "border-rose-400 focus:border-rose-500 focus:ring-rose-500/15" : ""}`}
+                  placeholder="#4F46E5, rgb(…), hsl(…), red"
+                />
+              </div>
+            </div>
+            {invalid && <p className="text-xs text-rose-600 dark:text-rose-400">Unrecognised colour. Try HEX, rgb(), hsl() or a CSS name.</p>}
+            {(["r", "g", "b"] as const).map((k) => (
+              <div key={k} className="flex items-center gap-3">
+                <span className="w-4 text-sm font-bold uppercase text-slate-500">{k}</span>
+                <input type="range" min={0} max={255} value={Math.round(rgb[k])} onChange={(e) => update({ ...rgb, [k]: +e.target.value })} className="flex-1" aria-label={`${k.toUpperCase()} channel`} />
+                <span className="w-9 text-right font-mono text-sm tabular-nums">{Math.round(rgb[k])}</span>
+              </div>
+            ))}
+            <div className="flex items-center gap-3">
+              <span className="w-4 text-sm font-bold text-slate-500">A</span>
+              <input type="range" min={0} max={1} step={0.01} value={rgb.a} onChange={(e) => update({ ...rgb, a: +e.target.value })} className="flex-1" aria-label="Alpha" />
+              <span className="w-9 text-right font-mono text-sm tabular-nums">{Math.round(rgb.a * 100)}%</span>
+            </div>
           </div>
         </div>
 
-        {/* Reset */}
-        <div className="flex justify-center mb-8">
-          <button
-            onClick={reset}
-            className="flex items-center gap-2 px-6 py-2 bg-red-500 hover:bg-red-600 text-white rounded-full font-semibold"
-          >
-            <RefreshCcw className="h-4 w-4" /> Reset
-          </button>
-        </div>
-
-        {/* Info Section */}
-        <div className="space-y-4">
-          <InfoDropdown
-            title="🎨 Convert Between All Color Models"
-            content="Easily convert between HEX, RGB, and HSL color codes. Paste any format and the tool will auto-detect and convert it instantly."
-          />
-          <InfoDropdown
-            title="🧠 Smart Auto Detection"
-            content="Paste HEX, RGB, or HSL code in any box — the converter intelligently updates all other color formats in real-time."
-          />
-          <InfoDropdown
-            title="📋 Copy and Use Instantly"
-            content="Each format has its own copy button. Works on mobile and desktop using a secure clipboard fallback method."
-          />
-          <InfoDropdown
-            title="🌈 Real-Time Preview"
-            content="The color preview box updates instantly as you change or paste new color values."
-          />
-          <InfoDropdown
-            title="🔒 Privacy & Offline"
-            content="This color converter runs completely offline in your browser — no data is sent to any server."
-          />
-        </div>
-      </div>      {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
+        <Panel title="Contrast (WCAG)">
+          <div className="grid grid-cols-2 gap-3">
+            {[["White text", "#fff", v.white], ["Black text", "#000", v.black]].map(([l, c, r]) => (
+              <div key={l as string} className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-700">
+                <div className="p-4 text-center text-lg font-bold" style={{ background: rgbToHex({ ...rgb, a: 1 }), color: c as string }}>Aa</div>
+                <div className="p-3 text-center text-sm">
+                  <p className="font-semibold">{(r as number).toFixed(2)} : 1</p>
+                  <p className={`text-xs font-bold ${grade(r as number) === "Fail" ? "text-rose-600 dark:text-rose-400" : "text-emerald-600 dark:text-emerald-400"}`}>{l as string} · {grade(r as number)}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Panel>
       </div>
-    </motion.div>
 
+      <div className="space-y-6">
+        <Panel title="Formats">
+          <dl className="divide-y divide-slate-100 dark:divide-slate-800">
+            {v.formats.map(([k, val]) => (
+              <div key={k} className="flex items-center justify-between gap-3 py-2">
+                <dt className="w-20 shrink-0 text-sm font-medium text-slate-500 dark:text-slate-400">{k}</dt>
+                <dd className="min-w-0 flex-1 truncate font-mono text-sm text-slate-900 dark:text-white">{val}</dd>
+                <CopyButton text={val} label="" size="sm" className="btn-ghost" />
+              </div>
+            ))}
+          </dl>
+        </Panel>
+
+        <Panel title="Tints & shades">
+          <div className="grid grid-cols-9 overflow-hidden rounded-xl">
+            {shades.map((c, i) => (
+              <button key={i} type="button" onClick={() => update(c)} title={rgbToHex(c)} aria-label={`Use ${rgbToHex(c)}`} className="h-14 transition hover:scale-y-110" style={{ background: rgbToHex(c) }} />
+            ))}
+          </div>
+          <div className="mt-1 grid grid-cols-9 text-center font-mono text-[10px] text-slate-500">
+            {[50, 100, 200, 300, 400, 500, 600, 700, 800].map((n) => <span key={n}>{n}</span>)}
+          </div>
+        </Panel>
+
+        <Panel title="Color harmonies">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {harmonies.map(([name, cols]) => (
+              <div key={name}>
+                <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">{name}</p>
+                <div className="flex overflow-hidden rounded-xl">
+                  {cols.map((c, i) => (
+                    <button key={i} type="button" onClick={() => update(c)} title={rgbToHex(c)} aria-label={`Use ${rgbToHex(c)}`} className="h-12 flex-1" style={{ background: rgbToHex(c) }} />
+                  ))}
+                </div>
+              </div>
+            ))}
+          </div>
+        </Panel>
+      </div>
+    </div>
   );
 }

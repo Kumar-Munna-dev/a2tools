@@ -1,234 +1,126 @@
 "use client";
-import React, { useState } from "react";
-import { motion } from "framer-motion";
-import RelatedTools from "@/app/components/RelatedTools";
-import ToolSEO from "@/app/components/ToolSEO";
-import { calculateBMI } from "@/app/utils/calculators";
+
+import { useState } from "react";
+import { Panel, Segmented, Stat } from "@/app/components/ui/tool-ui";
+import { NumberField, num } from "../shared";
+
+const CATS = [
+  { max: 16, label: "Severe thinness", color: "text-sky-700 dark:text-sky-300", bar: "bg-sky-600" },
+  { max: 18.5, label: "Underweight", color: "text-sky-600 dark:text-sky-400", bar: "bg-sky-400" },
+  { max: 25, label: "Normal weight", color: "text-emerald-600 dark:text-emerald-400", bar: "bg-emerald-500" },
+  { max: 30, label: "Overweight", color: "text-amber-600 dark:text-amber-400", bar: "bg-amber-500" },
+  { max: 35, label: "Obese (Class I)", color: "text-orange-600 dark:text-orange-400", bar: "bg-orange-500" },
+  { max: 40, label: "Obese (Class II)", color: "text-rose-600 dark:text-rose-400", bar: "bg-rose-500" },
+  { max: Infinity, label: "Obese (Class III)", color: "text-rose-700 dark:text-rose-300", bar: "bg-rose-700" },
+];
 
 export default function BMICalculator() {
-  const [weight, setWeight] = useState("");
-  const [weightUnit, setWeightUnit] = useState<"kg" | "lbs">("kg");
-  const [height, setHeight] = useState("");
-  const [heightUnit, setHeightUnit] = useState<"cm" | "in" | "ft">("cm");
-  
-  // Note: Age and Gender are often collected for BMR or specific adjustments,
-  // but standard adult BMI doesn't require them. We keep them for UI completeness 
-  // or future expansion, but they won't affect the pure BMI math.
-  const [age, setAge] = useState("");
-  const [gender, setGender] = useState("male");
+  const [unit, setUnit] = useState<"metric" | "imperial">("metric");
+  const [cm, setCm] = useState("170");
+  const [kg, setKg] = useState("65");
+  const [ft, setFt] = useState("5");
+  const [inch, setInch] = useState("7");
+  const [lb, setLb] = useState("143");
 
-  const [result, setResult] = useState<ReturnType<typeof calculateBMI> | { error: string } | null>(null);
+  const hM = unit === "metric" ? num(cm) / 100 : ((num(ft) || 0) * 12 + (num(inch) || 0)) * 0.0254;
+  const wKg = unit === "metric" ? num(kg) : num(lb) * 0.45359237;
+  const valid = hM > 0.5 && hM < 2.8 && wKg > 2 && wKg < 650;
+  const bmi = valid ? wKg / (hM * hM) : NaN;
+  const cat = valid ? CATS.find((c) => bmi < c.max)! : null;
+  const minW = 18.5 * hM * hM;
+  const maxW = 24.9 * hM * hM;
+  const showW = (k: number) => (unit === "metric" ? `${k.toFixed(1)} kg` : `${(k / 0.45359237).toFixed(1)} lb`);
+  const toHealthy = valid ? (wKg < minW ? minW - wKg : wKg > maxW ? wKg - maxW : 0) : 0;
+  // Gauge from BMI 12 to 42
+  const pos = valid ? Math.min(100, Math.max(0, ((bmi - 12) / 30) * 100)) : 0;
 
-  const handleCalculate = () => {
-    const w = parseFloat(weight);
-    const h = parseFloat(height);
-
-    if (isNaN(w) || isNaN(h) || w <= 0 || h <= 0) {
-      return setResult({ error: "Please enter valid numbers greater than 0." });
+  const switchUnit = (u: "metric" | "imperial") => {
+    if (u === unit) return;
+    if (u === "imperial" && valid) {
+      const totalIn = hM / 0.0254;
+      setFt(String(Math.floor(totalIn / 12)));
+      setInch(String(Math.round(totalIn % 12)));
+      setLb(String(Math.round(wKg / 0.45359237)));
+    } else if (u === "metric" && valid) {
+      setCm(String(Math.round(hM * 100)));
+      setKg(String(Math.round(wKg * 10) / 10));
     }
-
-    if (w > 600 || h > 300) {
-      return setResult({ error: "Values seem extremely high. Please check your inputs." });
-    }
-
-    const calculated = calculateBMI(h, heightUnit, w, weightUnit);
-    if (!calculated) {
-      setResult({ error: "Could not calculate with the given inputs." });
-    } else {
-      setResult(calculated);
-    }
-  };
-
-  const clearAll = () => {
-    setWeight("");
-    setHeight("");
-    setAge("");
-    setGender("male");
-    setResult(null);
+    setUnit(u);
   };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col lg:flex-row items-center lg:items-start gap-10 p-4 sm:p-8 dark:bg-slate-950 dark:text-slate-100"
-    >
-      <section className="flex flex-col gap-6 w-full max-w-2xl mx-auto order-1 lg:order-2" aria-label="BMI Calculator">
-        
-        <div className="text-center lg:text-left">
-          <h1 className="text-3xl font-bold text-slate-800 dark:text-slate-100 mb-2">
-            BMI Calculator
-          </h1>
-          <p className="text-slate-600 dark:text-slate-400">
-            Calculate your Body Mass Index and understand your health profile.
-          </p>
+    <div className="grid gap-6 lg:grid-cols-2">
+      <Panel title="Your measurements" actions={<Segmented ariaLabel="Units" value={unit} onChange={switchUnit} options={[{ value: "metric", label: "Metric" }, { value: "imperial", label: "Imperial" }]} />}>
+        <div className="space-y-5">
+          {unit === "metric" ? (
+            <>
+              <NumberField label="Height" value={cm} onChange={setCm} suffix="cm" min={50} max={280} />
+              <NumberField label="Weight" value={kg} onChange={setKg} suffix="kg" min={2} max={650} />
+            </>
+          ) : (
+            <>
+              <div className="grid grid-cols-2 gap-4">
+                <NumberField label="Height (feet)" value={ft} onChange={setFt} suffix="ft" min={1} max={9} />
+                <NumberField label="Height (inches)" value={inch} onChange={setInch} suffix="in" min={0} max={11.99} />
+              </div>
+              <NumberField label="Weight" value={lb} onChange={setLb} suffix="lb" min={5} max={1400} />
+            </>
+          )}
+          <p className="hint">BMI is a screening measure for adults aged 20+. It is not a diagnosis — talk to a doctor for medical advice.</p>
         </div>
+      </Panel>
 
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-8 rounded-2xl shadow-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            
-            {/* Weight Input */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Weight</label>
-              <div className="flex bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
-                <input
-                  type="number"
-                  value={weight}
-                  onChange={(e) => setWeight(e.target.value)}
-                  placeholder="e.g. 70"
-                  className="w-full p-3 bg-transparent text-slate-800 dark:text-slate-100 outline-none"
-                  min="0"
-                />
-                <select
-                  value={weightUnit}
-                  onChange={(e) => setWeightUnit(e.target.value as "kg" | "lbs")}
-                  className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 border-l border-slate-200 dark:border-slate-700 outline-none font-medium"
-                >
-                  <option value="kg">kg</option>
-                  <option value="lbs">lbs</option>
-                </select>
+      <div className="space-y-6">
+        {valid && cat ? (
+          <>
+            <Panel>
+              <div className="text-center">
+                <p className="stat-label">Your BMI</p>
+                <p className={`mt-1 text-5xl font-extrabold tabular-nums ${cat.color}`} aria-live="polite">{bmi.toFixed(1)}</p>
+                <p className={`mt-1 text-lg font-semibold ${cat.color}`}>{cat.label}</p>
               </div>
-            </div>
-
-            {/* Height Input */}
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Height</label>
-              <div className="flex bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden focus-within:ring-2 focus-within:ring-indigo-500">
-                <input
-                  type="number"
-                  value={height}
-                  onChange={(e) => setHeight(e.target.value)}
-                  placeholder="e.g. 170"
-                  className="w-full p-3 bg-transparent text-slate-800 dark:text-slate-100 outline-none"
-                  min="0"
-                />
-                <select
-                  value={heightUnit}
-                  onChange={(e) => setHeightUnit(e.target.value as "cm" | "in" | "ft")}
-                  className="bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 px-3 border-l border-slate-200 dark:border-slate-700 outline-none font-medium"
-                >
-                  <option value="cm">cm</option>
-                  <option value="in">inches</option>
-                  <option value="ft">feet</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Age & Gender */}
-            <div className="sm:col-span-2 grid grid-cols-2 gap-4">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Age (Optional)</label>
-                <input
-                  type="number"
-                  value={age}
-                  onChange={(e) => setAge(e.target.value)}
-                  placeholder="e.g. 25"
-                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                />
-              </div>
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Gender (Optional)</label>
-                <select
-                  value={gender}
-                  onChange={(e) => setGender(e.target.value)}
-                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-                >
-                  <option value="male">Male</option>
-                  <option value="female">Female</option>
-                  <option value="other">Other</option>
-                </select>
-              </div>
-            </div>
-          </div>
-
-          <div className="mt-8 flex flex-col sm:flex-row gap-4">
-            <button
-              onClick={handleCalculate}
-              className="flex-1 py-3 sm:py-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-lg transition-transform active:scale-95 shadow-sm"
-            >
-              Calculate BMI
-            </button>
-            <button
-              onClick={clearAll}
-              className="w-full sm:w-1/3 py-3 sm:py-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold transition-transform active:scale-95 border border-slate-200 dark:border-slate-700"
-            >
-              Reset
-            </button>
-          </div>
-        </div>
-
-        {/* Result Area */}
-        {result && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden"
-          >
-            {"error" in result ? (
-              <div className="p-6 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-center font-medium">
-                {result.error}
-              </div>
-            ) : (
-              <div className="p-6 sm:p-8">
-                <div className="text-center mb-6">
-                  <p className="text-sm text-slate-500 dark:text-slate-400 uppercase tracking-widest font-semibold mb-2">Your BMI Is</p>
-                  <p className={`text-6xl font-black mb-2 ${result.color}`}>
-                    {result.bmi}
-                  </p>
-                  <p className={`text-xl font-bold ${result.color}`}>
-                    {result.category}
-                  </p>
-                </div>
-                
-                <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-5 border border-slate-100 dark:border-slate-800">
-                  <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-3 text-center">Healthy Weight Range</h3>
-                  <p className="text-center text-slate-600 dark:text-slate-400">
-                    For your height, a normal weight range would be from <strong className="text-indigo-600 dark:text-indigo-400">{result.healthyWeightRange[0]} kg</strong> to <strong className="text-indigo-600 dark:text-indigo-400">{result.healthyWeightRange[1]} kg</strong>.
-                  </p>
-                </div>
-
-                <div className="mt-6 pt-6 border-t border-slate-200 dark:border-slate-800">
-                  <h3 className="font-semibold text-slate-800 dark:text-slate-200 mb-3 text-sm">Standard BMI Categories:</h3>
-                  <div className="grid grid-cols-2 gap-2 text-sm text-slate-600 dark:text-slate-400">
-                    <div className="flex justify-between"><span className="text-blue-500">Underweight</span> <span>&lt; 18.5</span></div>
-                    <div className="flex justify-between"><span className="text-green-500">Normal</span> <span>18.5 - 24.9</span></div>
-                    <div className="flex justify-between"><span className="text-yellow-500">Overweight</span> <span>25 - 29.9</span></div>
-                    <div className="flex justify-between"><span className="text-red-500">Obesity</span> <span>≥ 30</span></div>
+              <div className="mt-6">
+                <div className="relative">
+                  <div className="flex h-3 overflow-hidden rounded-full">
+                    <div className="bg-sky-400" style={{ width: `${(6.5 / 30) * 100}%` }} />
+                    <div className="bg-emerald-500" style={{ width: `${(6.5 / 30) * 100}%` }} />
+                    <div className="bg-amber-500" style={{ width: `${(5 / 30) * 100}%` }} />
+                    <div className="bg-orange-500" style={{ width: `${(5 / 30) * 100}%` }} />
+                    <div className="flex-1 bg-rose-600" />
                   </div>
+                  <div className="absolute -top-1.5 h-6 w-1.5 -translate-x-1/2 rounded-full bg-slate-900 ring-2 ring-white transition-all duration-500 dark:bg-white dark:ring-slate-900" style={{ left: `${pos}%` }} />
+                </div>
+                <div className="mt-2 flex justify-between text-[11px] text-slate-500 dark:text-slate-400">
+                  <span>12</span><span>18.5</span><span>25</span><span>30</span><span>35</span><span>42</span>
                 </div>
               </div>
-            )}
-          </motion.div>
+            </Panel>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Stat label="Healthy weight for your height" value={<span className="text-lg">{showW(minW)} – {showW(maxW)}</span>} />
+              <Stat
+                label={toHealthy === 0 ? "Status" : wKg < minW ? "To reach healthy range" : "To reach healthy range"}
+                value={<span className="text-lg">{toHealthy === 0 ? "In healthy range ✓" : `${wKg < minW ? "Gain" : "Lose"} ${showW(toHealthy)}`}</span>}
+              />
+              <Stat label="BMI Prime" value={(bmi / 25).toFixed(2)} sub="BMI ÷ 25 (1.0 = upper healthy limit)" />
+              <Stat label="Ponderal index" value={(wKg / Math.pow(hM, 3)).toFixed(1)} sub="kg/m³" />
+            </div>
+            <Panel title="BMI categories (WHO)">
+              <ul className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
+                {CATS.map((c, i) => (
+                  <li key={c.label} className={`flex justify-between py-2 ${c === cat ? "font-bold" : ""}`}>
+                    <span className="flex items-center gap-2"><span className={`h-2.5 w-2.5 rounded-full ${c.bar}`} /> {c.label}</span>
+                    <span className="tabular-nums text-slate-500 dark:text-slate-400">
+                      {i === 0 ? `< ${c.max}` : c.max === Infinity ? `≥ ${CATS[i - 1].max}` : `${CATS[i - 1].max} – ${(c.max - 0.1).toFixed(1)}`}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </Panel>
+          </>
+        ) : (
+          <Panel><p className="text-sm text-slate-500 dark:text-slate-400">Enter a realistic height and weight to see your BMI.</p></Panel>
         )}
-
-
-      
-  
-
-        <ToolSEO 
-          title="BMI Calculator"
-          howToUse={[
-            "Enter your height in your preferred unit (cm, inches, or feet).",
-            "Enter your weight in your preferred unit (kg or lbs).",
-            "Click calculate to see your accurate Body Mass Index (BMI) and health category."
-          ]}
-          features={[
-            "Instant conversion between Metric and Imperial units",
-            "Calculates your ideal healthy weight range",
-            "Provides WHO standard health category classification",
-            "Safe, private, and 100% client-side calculation"
-          ]}
-          faqs={[
-            { question: "What is a healthy BMI?", answer: "A healthy BMI typically falls between 18.5 and 24.9 according to the World Health Organization (WHO)." },
-            { question: "Is BMI accurate for everyone?", answer: "BMI is a general indicator, but it doesn't distinguish between muscle and fat. Athletes or pregnant women may have a high BMI without being unhealthy." }
-          ]}
-        />
-      </section>
-
-      <aside className="w-full lg:w-80 order-2 lg:order-1 flex-shrink-0 mt-8 lg:mt-0">
-        <RelatedTools currentTool="Calculator" />
-      </aside>
-
-    </motion.div>
+      </div>
+    </div>
   );
 }

@@ -2,7 +2,6 @@
 // PURE CALCULATION LOGIC FOR A2TOOLS CALCULATORS
 // ---------------------------------------------------------
 
-import { evaluate, format } from "mathjs";
 
 // --- 1. AGE CALCULATOR ---
 export function calculateAge(birthDate: Date, targetDate: Date = new Date()) {
@@ -42,24 +41,72 @@ export function calculateAge(birthDate: Date, targetDate: Date = new Date()) {
 
 
 // --- 2. BASIC & SCIENTIFIC EVALUATION ---
+/**
+ * Tiny, safe arithmetic evaluator for the basic calculator: numbers, + - * /, parentheses
+ * and unary minus. No identifiers or function calls, so nothing can be "executed".
+ * (The scientific calculator uses mathjs; keeping it out of here saves ~650 KB on this page.)
+ */
+function parseArithmetic(src: string): number {
+  let i = 0;
+  const peek = () => src[i];
+  const skip = () => { while (src[i] === " ") i++; };
+  const expr = (): number => {
+    let v = term();
+    for (skip(); peek() === "+" || peek() === "-"; skip()) {
+      const op = src[i++];
+      const r = term();
+      v = op === "+" ? v + r : v - r;
+    }
+    return v;
+  };
+  const term = (): number => {
+    let v = factor();
+    for (skip(); peek() === "*" || peek() === "/"; skip()) {
+      const op = src[i++];
+      const r = factor();
+      v = op === "*" ? v * r : v / r;
+    }
+    return v;
+  };
+  const factor = (): number => {
+    skip();
+    if (peek() === "-") { i++; return -factor(); }
+    if (peek() === "+") { i++; return factor(); }
+    if (peek() === "(") {
+      i++;
+      const v = expr();
+      skip();
+      if (src[i++] !== ")") throw new Error("paren");
+      return v;
+    }
+    const m = /^(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i.exec(src.slice(i));
+    if (!m) throw new Error("number");
+    i += m[0].length;
+    return parseFloat(m[0]);
+  };
+  const v = expr();
+  skip();
+  if (i !== src.length) throw new Error("trailing");
+  return v;
+}
+
+function formatResult(n: number, precision: number): string {
+  if (n === 0) return "0";
+  const a = Math.abs(n);
+  if (a >= 1e12 || a < 1e-12) {
+    const [m, e] = n.toExponential(precision - 1).split("e");
+    return `${m.includes(".") ? m.replace(/\.?0+$/, "") : m}e${e}`;
+  }
+  return String(Number(n.toPrecision(precision)));
+}
+
 export function evaluateMath(expression: string, precision: number = 14): string {
   try {
     if (!expression || expression.trim() === "") return "";
-    
-    // Safety check against extremely large evaluation attempts
     if (expression.length > 200) return "Error: Expression too long";
-
-    const result = evaluate(expression);
-    
-    if (typeof result === "function" || typeof result === "object") {
-      return "Error";
-    }
-
-    if (!isFinite(result) || isNaN(result)) {
-      return "Error: Invalid Math";
-    }
-
-    return format(result, { precision, lowerExp: -12, upperExp: 12 }).toString();
+    const result = parseArithmetic(expression.trim());
+    if (!isFinite(result) || isNaN(result)) return "Error: Invalid Math";
+    return formatResult(result, precision);
   } catch {
     return "Error";
   }

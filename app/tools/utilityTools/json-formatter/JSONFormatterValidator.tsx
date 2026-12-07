@@ -1,359 +1,146 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { motion } from "framer-motion";
-import {
-    Trash2,
-    Upload,
-    Download,
-    Copy,
-    CheckCircle,
-    AlertTriangle,
-    Mic
-} from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useMemo, useState } from "react";
+import { Download, Upload, Trash2, CheckCircle2, WandSparkles } from "lucide-react";
+import { Alert, CopyButton, Panel, Segmented, Stat, Toggle, downloadText, formatBytes } from "@/app/components/ui/tool-ui";
+
+const SAMPLE = `{"name":"A2Tool","tools":44,"free":true,"categories":["image","text","calculator","utility"],"meta":{"version":"2.0","private":true}}`;
+
+function sortKeys(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(sortKeys);
+  if (v && typeof v === "object") return Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, sortKeys((v as Record<string, unknown>)[k])]));
+  return v;
+}
+function stats(v: unknown, depth = 0): { keys: number; depth: number; arrays: number; objects: number } {
+  if (Array.isArray(v)) return v.reduce((a, x) => { const s = stats(x, depth + 1); return { keys: a.keys + s.keys, depth: Math.max(a.depth, s.depth), arrays: a.arrays + s.arrays, objects: a.objects + s.objects }; }, { keys: 0, depth: depth + 1, arrays: 1, objects: 0 });
+  if (v && typeof v === "object") return Object.values(v).reduce((a: { keys: number; depth: number; arrays: number; objects: number }, x) => { const s = stats(x, depth + 1); return { keys: a.keys + s.keys, depth: Math.max(a.depth, s.depth), arrays: a.arrays + s.arrays, objects: a.objects + s.objects }; }, { keys: Object.keys(v).length, depth: depth + 1, arrays: 0, objects: 1 });
+  return { keys: 0, depth, arrays: 0, objects: 0 };
+}
+
+/** Best-effort fix for common mistakes: comments, trailing commas, single quotes, unquoted keys. */
+function repair(s: string) {
+  return s
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:"'])\/\/.*$/gm, "$1")
+    .replace(/'([^'\\]*(?:\\.[^'\\]*)*)'/g, (_, x) => `"${x.replace(/"/g, '\\"')}"`)
+    .replace(/([{,]\s*)([A-Za-z_$][\w$]*)(\s*:)/g, '$1"$2"$3')
+    .replace(/,(\s*[}\]])/g, "$1");
+}
+
+function locate(text: string, msg: string) {
+  const pos = Number(msg.match(/position (\d+)/)?.[1]);
+  let line = Number(msg.match(/line (\d+)/)?.[1]);
+  let col = Number(msg.match(/column (\d+)/)?.[1]);
+  if (!line && Number.isFinite(pos)) {
+    const before = text.slice(0, pos);
+    line = before.split("\n").length;
+    col = pos - before.lastIndexOf("\n");
+  }
+  return line ? { line, col } : null;
+}
+
+// Small, safe syntax highlighter (escapes HTML first)
+function highlight(json: string) {
+  const esc = json.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return esc.replace(/("(?:\\u[a-fA-F0-9]{4}|\\[^u]|[^\\"])*"(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)/g, (m) => {
+    let c = "text-amber-600 dark:text-amber-300"; // number
+    if (m.startsWith('"')) c = m.endsWith(":") ? "text-brand-700 dark:text-brand-300" : "text-emerald-700 dark:text-emerald-300";
+    else if (/true|false/.test(m)) c = "text-violet-600 dark:text-violet-300";
+    else if (m === "null") c = "text-rose-600 dark:text-rose-300";
+    return `<span class="${c}">${m}</span>`;
+  });
+}
 
 export default function JSONFormatterValidator() {
-    const [input, setInput] = useState<string>("");
-    const [output, setOutput] = useState<string>("");
-    const [error, setError] = useState<string | null>(null);
-    const [copied, setCopied] = useState(false);
-    const fileRef = useRef<HTMLInputElement | null>(null);
+  const [input, setInput] = useState("");
+  const [indent, setIndent] = useState<"2" | "4" | "tab">("2");
+  const [sort, setSort] = useState(false);
+  const [view, setView] = useState<"pretty" | "minified">("pretty");
 
-    // parse safely, return parsed or throw
-    const tryParse = (txt: string) => {
-        // allow trailing newlines/spaces
-        return JSON.parse(txt);
-    };
+  const result = useMemo(() => {
+    if (!input.trim()) return null;
+    try {
+      let v = JSON.parse(input);
+      if (sort) v = sortKeys(v);
+      const sp = indent === "tab" ? "\t" : Number(indent);
+      return { ok: true as const, pretty: JSON.stringify(v, null, sp), min: JSON.stringify(v), stats: stats(v) };
+    } catch (e) {
+      const msg = (e as Error).message;
+      return { ok: false as const, msg, loc: locate(input, msg) };
+    }
+  }, [input, indent, sort]);
 
-    const handleValidate = () => {
-        setError(null);
-        setOutput("");
-        try {
-            tryParse(input);
-            setError(null);
-            setOutput("✅ JSON is valid.");
-        } catch (err: any) {
-            setError(err?.message || "Invalid JSON");
-        }
-    };
+  const out = result?.ok ? (view === "pretty" ? result.pretty : result.min) : "";
 
-    const handleFormat = (spaces = 2) => {
-        setError(null);
-        try {
-            const parsed = tryParse(input);
-            const pretty = JSON.stringify(parsed, null, spaces);
-            setOutput(pretty);
-        } catch (err: any) {
-            setError(err?.message || "Invalid JSON");
-            setOutput("");
-        }
-    };
+  const onUpload = async (f?: File) => {
+    if (f) setInput(await f.text());
+  };
 
-    const handleMinify = () => {
-        setError(null);
-        try {
-            const parsed = tryParse(input);
-            const min = JSON.stringify(parsed);
-            setOutput(min);
-        } catch (err: any) {
-            setError(err?.message || "Invalid JSON");
-            setOutput("");
-        }
-    };
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-sm font-medium text-slate-600 dark:text-slate-400">Indent</span>
+        <Segmented ariaLabel="Indent" value={indent} onChange={setIndent} options={[{ value: "2", label: "2 spaces" }, { value: "4", label: "4 spaces" }, { value: "tab", label: "Tab" }]} />
+        <Toggle checked={sort} onChange={setSort} label="Sort keys A–Z" />
+      </div>
 
-    const handleCopy = async (text: string) => {
-        if (!text) return;
-        try {
-            if (navigator.clipboard && window.isSecureContext) {
-                await navigator.clipboard.writeText(text);
-            } else {
-                // fallback
-                const ta = document.createElement("textarea");
-                ta.value = text;
-                ta.setAttribute("readonly", "");
-                ta.style.position = "fixed";
-                ta.style.left = "-9999px";
-                document.body.appendChild(ta);
-                ta.select();
-                document.execCommand("copy");
-                document.body.removeChild(ta);
-            }
-            setCopied(true);
-            setTimeout(() => setCopied(false), 1400);
-        } catch {
-            alert("Copy failed — please copy manually.");
-        }
-    };
-
-    const handleDownload = (fileName = "data.json", data?: string) => {
-        const payload = (data ?? output ?? input) || "";
-        if (!payload) return alert("Nothing to download");
-        const blob = new Blob([payload], { type: "application/json;charset=utf-8" });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement("a");
-        a.href = url;
-        a.download = fileName;
-        a.click();
-        URL.revokeObjectURL(url);
-    };
-
-    const handleOpenFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-        const reader = new FileReader();
-        reader.onload = (ev) => {
-            const text = ev.target?.result as string;
-            setInput(text);
-            setOutput("");
-            setError(null);
-        };
-        reader.readAsText(file);
-        // reset so same file can be picked again
-        e.currentTarget.value = "";
-    };
-
-    const handleClear = () => {
-        setInput("");
-        setOutput("");
-        setError(null);
-    };
-
-    const handleBeautifyExamples = (preset: "compact" | "pretty2" | "pretty4") => {
-        if (!input.trim()) return;
-        if (preset === "compact") return handleMinify();
-        if (preset === "pretty2") return handleFormat(2);
-        handleFormat(4);
-    };
-
-    return (
-        <motion.div
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.45 }}
-            className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel
+          title="Input JSON"
+          actions={
+            <>
+              <label className="btn-secondary btn-sm">
+                <Upload className="h-4 w-4" /> Open
+                <input type="file" accept=".json,application/json,text/plain" className="sr-only" onChange={(e) => onUpload(e.target.files?.[0])} />
+              </label>
+              <button type="button" onClick={() => setInput(SAMPLE)} className="btn-secondary btn-sm">Sample</button>
+              <button type="button" onClick={() => setInput("")} disabled={!input} className="btn-ghost btn-sm" aria-label="Clear"><Trash2 className="h-4 w-4" /></button>
+            </>
+          }
         >
-            <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-                <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6">
-                    JSON Formatter – Format, Validate & Beautify JSON Online
-                </h1>
-
-                {/* Controls */}
-                <div className="flex flex-col sm:flex-row gap-3 sm:gap-4 items-stretch sm:items-center mb-4">
-                    <div className="flex gap-2 flex-1">
-                        <button
-                            onClick={() => handleFormat(2)}
-                            className="flex-1 px-3 py-2 bg-indigo-600 hover:bg-indigo-400 text-white rounded-lg font-medium"
-                            title="Prettify (2 spaces)"
-                        >
-                            <Mic className="inline mr-2 h-4 w-4" /> Prettify
-                        </button>
-
-                        <button
-                            onClick={handleMinify}
-                            className="px-3 py-2 bg-indigo-600 hover:bg-indigo-400 text-white rounded-lg font-medium"
-                            title="Minify"
-                        >
-                            Minify
-                        </button>
-
-                        <button
-                            onClick={handleValidate}
-                            className="px-3 py-2 bg-green-600 hover:bg-green-700 text-white rounded-lg font-medium"
-                            title="Validate"
-                        >
-                            Validate
-                        </button>
-                    </div>
-
-                    <div className="flex flex-wrap sm:justify-start gap-2 sm:gap-3 mt-2">
-                        <button
-                            onClick={() => fileRef.current?.click()}
-                            className="flex items-center gap-2 px-3 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-lg font-medium transition-all"
-                            title="Open JSON file"
-                        >
-                            <Upload className="h-4 w-4" /> Open
-                        </button>
-                        <input
-                            type="file"
-                            accept=".json,.txt"
-                            ref={fileRef}
-                            className="hidden"
-                            onChange={handleOpenFile}
-                        />
-
-                        <button
-                            onClick={() => handleDownload('formatted.json')}
-                            className="flex items-center gap-2 px-3 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg font-medium transition-all"
-                            title="Download result"
-                        >
-                            <Download className="h-4 w-4" /> Download
-                        </button>
-
-                        <button
-                            onClick={() => handleCopy(output || input)}
-                            className="flex items-center gap-2 px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-medium transition-all"
-                            title="Copy"
-                        >
-                            <Copy className="h-4 w-4" /> {copied ? 'Copied!' : 'Copy'}
-                        </button>
-
-                        <button
-                            onClick={handleClear}
-                            className="flex items-center gap-2 px-3 py-2 bg-red-500 hover:bg-red-600 text-white rounded-lg font-medium transition-all"
-                            title="Clear"
-                        >
-                            <Trash2 className="h-4 w-4" /> Clear
-                        </button>
-                    </div>
-
-                </div>
-
-                {/* Editor */}
-                <div className="flex flex-col sm:grid sm:grid-cols-2 gap-2">
-                    {/* Left - Input JSON */}
-                    <div className="w-full">
-                        <label className="block text-sm font-medium  mb-2">
-                            Input JSON
-                        </label>
-
-                        <textarea
-                            value={input}
-                            onChange={(e) => {
-                                setInput(e.target.value);
-                                setError(null);
-                            }}
-                            placeholder='Paste JSON here, e.g. {"name":"Munna","age":25}'
-                            rows={15}
-                            className="w-full min-h-80 sm:min-h-[380px] p-3 rounded-lg border border-slate-200 text-sm sm:text-sm font-mono  focus:outline-none focus:ring-2 focus:ring-blue-400 resize-y"
-                        />
-
-                        {/* Small Buttons */}
-                        <div className="flex items-center gap-3 mt-3 flex-wrap justify-between">
-                            <div className="flex gap-2 flex-wrap">
-                                <button
-                                    onClick={() => handleBeautifyExamples("pretty2")}
-                                    className="text-xs px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded text-slate-800 dark:text-slate-100 dark:text-gray-100"
-                                >
-                                    Prettify (2)
-                                </button>
-                                <button
-                                    onClick={() => handleBeautifyExamples("pretty4")}
-                                    className="text-xs px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded text-slate-800 dark:text-slate-100 dark:text-gray-100"
-                                >
-                                    Prettify (4)
-                                </button>
-                                <button
-                                    onClick={() => handleBeautifyExamples("compact")}
-                                    className="text-xs px-3 py-1 bg-gray-200 dark:bg-gray-700 rounded text-slate-800 dark:text-slate-100 dark:text-gray-100"
-                                >
-                                    Compact
-                                </button>
-                            </div>
-
-                            <span className="ml-auto text-xs">
-                                {input.length} chars
-                            </span>
-                        </div>
-                    </div>
-
-                    {/* Right - Output JSON */}
-                    <div className="w-full">
-                        <label className="block text-sm font-medium mb-2">
-                            Output / Result
-                        </label>
-
-                        <div
-                            className={`w-full min-h-80 sm:min-h-[380px] max-h-[500px] overflow-auto p-3 rounded-lg border ${error
-                                ? "border-red-400 bg-red-50 dark:bg-red-900/30"
-                                : "border-gray-300 dark:border-slate-700 dark:bg-slate-800"
-                                } text-sm sm:text-sm font-mono text-slate-900 dark:text-slate-100 dark:text-gray-100`}
-                        >
-                            {error ? (
-                                <div className="flex items-start gap-3">
-                                    <AlertTriangle className="text-red-600 dark:text-red-300 h-5 w-5 mt-1" />
-                                    <div>
-                                        <div className="font-semibold text-red-700 dark:text-red-300">
-                                            Invalid JSON
-                                        </div>
-                                        <div className="text-xs text-gray-700 dark:text-gray-300 mt-1">
-                                            {error}
-                                        </div>
-                                        <div className="mt-3 text-xs text-gray-600 dark:text-gray-400">
-                                            Tip: Check for commas, missing quotes, or brackets.
-                                        </div>
-                                    </div>
-                                </div>
-                            ) : output ? (
-                                <pre className="whitespace-pre-wrap wrap-break-word">{output}</pre>
-                            ) : (
-                                <div className="text-center text-gray-500 dark:text-gray-400">
-                                    <CheckCircle className="inline-block mr-2 h-5 w-5 text-green-600 dark:text-green-300" />
-                                    Result will appear here after formatting or validation.
-                                </div>
-                            )}
-                        </div>
-
-                        {/* Copy + Download Buttons */}
-                        <div className="mt-3 flex flex-wrap gap-3 justify-center sm:justify-start">
-                            <button
-                                onClick={() => handleCopy(output || input)}
-                                className="flex items-center gap-2 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-medium transition-all"
-                            >
-                                <Copy className="h-4 w-4" />
-                                {copied ? "Copied!" : "Copy"}
-                            </button>
-
-                            <button
-                                onClick={() => {
-                                    if (output) handleDownload("formatted.json", output);
-                                    else handleDownload("data.json", input);
-                                }}
-                                className="flex items-center gap-2 px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-sm font-medium transition-all"
-                            >
-                                <Download className="h-4 w-4" />
-                                Save Result
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-
-                {/* SEO / Info */}
-                <div className="mt-6 space-y-4 sm:space-y-6">
-                    <InfoDropdown
-                        title="🧾 What is JSON Formatter & Validator?"
-                        content="A JSON formatter (beautifier) makes messy JSON readable by adding indentation and line breaks. The validator checks JSON syntax and points out errors instantly in the browser."
-                    />
-                    <InfoDropdown
-                        title="⚙️ How to Use"
-                        content="Paste your JSON into the left panel and click Prettify to beautify, Minify to compact, or Validate to check for errors. You can also open .json files, copy results, or download formatted output."
-                    />
-                    <InfoDropdown
-                        title="🔍 Common JSON Errors"
-                        content="Typical issues include trailing commas, missing quotes around keys/strings, mismatched brackets, or unexpected tokens. The validator shows the error message to help you fix it quickly."
-                    />
-                    <InfoDropdown
-                        title="📁 File Support"
-                        content="Upload .json or .txt files containing JSON to load content into the editor. Download formatted JSON directly to your device for sharing or storage."
-                    />
-                    <InfoDropdown
-                        title="📱 Works Offline & Mobile-Friendly"
-                        content="All parsing and formatting happen locally in your browser — no data is sent to servers. The interface is responsive and works well on phones and tablets."
-                    />
-                    <InfoDropdown
-                        title="🔒 Privacy & Security"
-                        content="Because everything runs client-side, your JSON stays private and never leaves your device. Use secure methods when handling sensitive data."
-                    />
-                </div>
-
+          <label htmlFor="json-in" className="sr-only">JSON input</label>
+          <textarea id="json-in" value={input} onChange={(e) => setInput(e.target.value)} placeholder='Paste JSON here, e.g. {"hello": "world"}' className="textarea min-h-[420px] text-sm" spellCheck={false} />
+          {result && !result.ok && (
+            <div className="mt-3 space-y-2">
+              <Alert kind="error">
+                <strong>Invalid JSON</strong>
+                {result.loc && <> at line {result.loc.line}, column {result.loc.col}</>}: {result.msg.replace(/^JSON\.parse: /, "")}
+              </Alert>
+              <button type="button" onClick={() => setInput(repair(input))} className="btn-soft btn-sm"><WandSparkles className="h-4 w-4" /> Try to auto-fix</button>
             </div>
-            {/* Here Moblie card */}
-            <div className="order-2  sm:order-1">
-                <RelatedTools currentTool="Utility" />
-            </div>
-        </motion.div>
+          )}
+          {result?.ok && (
+            <p className="mt-3 flex items-center gap-2 text-sm font-medium text-emerald-600 dark:text-emerald-400"><CheckCircle2 className="h-4 w-4" /> Valid JSON</p>
+          )}
+        </Panel>
 
-    );
+        <Panel
+          title={<Segmented ariaLabel="Output view" value={view} onChange={setView} options={[{ value: "pretty", label: "Beautified" }, { value: "minified", label: "Minified" }]} />}
+          actions={
+            <>
+              <CopyButton text={out} size="sm" />
+              <button type="button" aria-label="Download JSON" onClick={() => downloadText(out, view === "pretty" ? "formatted.json" : "minified.json", "application/json")} disabled={!out} className="btn-secondary btn-sm"><Download className="h-4 w-4" /></button>
+            </>
+          }
+        >
+          <pre
+            className="min-h-[420px] max-h-[600px] overflow-auto rounded-xl border border-slate-200 bg-slate-50 p-4 font-mono text-sm leading-relaxed text-slate-800 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+            tabIndex={0}
+            aria-label="Formatted JSON"
+            dangerouslySetInnerHTML={{ __html: out ? highlight(out) : '<span class="text-slate-400">Formatted output appears here.</span>' }}
+          />
+        </Panel>
+      </div>
+
+      {result?.ok && (
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <Stat label="Size" value={formatBytes(new Blob([input]).size)} />
+          <Stat label="Minified" value={formatBytes(new Blob([result.min]).size)} />
+          <Stat label="Keys" value={result.stats.keys.toLocaleString()} />
+          <Stat label="Objects / arrays" value={`${result.stats.objects} / ${result.stats.arrays}`} />
+          <Stat label="Max depth" value={result.stats.depth} />
+        </div>
+      )}
+    </div>
+  );
 }

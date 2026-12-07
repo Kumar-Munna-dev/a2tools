@@ -1,389 +1,166 @@
 "use client";
 
-import React, { useState, useRef } from "react";
-import { motion } from "framer-motion";
-import {
-  Lock,
-  Unlock,
-  Copy,
-  Upload,
-  RefreshCcw,
-  Eye,
-  EyeOff,
-} from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useState } from "react";
+import { Lock, Unlock, Eye, EyeOff, Download, WandSparkles, Share2 } from "lucide-react";
+import { Alert, CopyButton, Panel, Segmented, downloadText } from "@/app/components/ui/tool-ui";
 
-/* ---------------------- Safe Clipboard ---------------------- */
-async function copyToClipboard(text: string) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.left = "-9999px";
-      document.body.appendChild(ta);
-      ta.focus();
-      ta.select();
-      document.execCommand("copy");
-      document.body.removeChild(ta);
-      return true;
-    }
-  } catch {
-    return false;
-  }
-}
+/* Format (unchanged from earlier versions, so old messages still decrypt):
+   base64( salt[16] | iv[12] | AES-256-GCM ciphertext ), key = PBKDF2-SHA256(password, salt, 120 000) */
+const ITER = 120000;
 
-/* ---------------------- Robust WebCrypto API detection ---------------------- */
-function getCryptoSubtle(): SubtleCrypto | null {
-  if (typeof window === "undefined") return null;
-  const win = window as any;
-  if (win.crypto && (win.crypto.subtle || win.crypto.webkitSubtle)) {
-    return (win.crypto.subtle || win.crypto.webkitSubtle) as SubtleCrypto;
-  }
-  if (win.msCrypto && (win.msCrypto.subtle || win.msCrypto.webkitSubtle)) {
-    return (win.msCrypto.subtle || win.msCrypto.webkitSubtle) as SubtleCrypto;
-  }
-  return null;
-}
+const toB64 = (b: Uint8Array) => {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+};
+const fromB64 = (s: string) => Uint8Array.from(atob(s.replace(/\s+/g, "")), (c) => c.charCodeAt(0));
 
-function getCryptoRand(): Crypto | null {
-  if (typeof window === "undefined") return null;
-  const win = window as any;
-  if (win.crypto && typeof win.crypto.getRandomValues === "function")
-    return win.crypto as Crypto;
-  if (win.msCrypto && typeof win.msCrypto.getRandomValues === "function")
-    return win.msCrypto as Crypto;
-  return null;
-}
-
-function ensureCryptoAvailableOrThrow() {
-  const subtle = getCryptoSubtle();
-  const rng = getCryptoRand();
-  if (!subtle || !rng) {
-    throw new Error(
-      "❌ Secure encryption is not supported in this environment.\nPlease open this tool in Chrome, Edge, or Safari over HTTPS or localhost."
-    );
-  }
-  return { subtle, rng };
-}
-
-/* ---------------------- Helpers ---------------------- */
-function bufToBase64(buf: ArrayBuffer) {
-  const bytes = new Uint8Array(buf);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++)
-    binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
-}
-
-function base64ToBuf(b64: string) {
-  const binary = atob(b64);
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-  return bytes.buffer;
-}
-
-/* ---------------------- AES-GCM Encryption Logic ---------------------- */
-async function deriveKey(password: string, salt: Uint8Array) {
-  const { subtle } = ensureCryptoAvailableOrThrow();
-  const enc = new TextEncoder();
-  const keyMaterial = await subtle.importKey(
-    "raw",
-    enc.encode(password),
-    { name: "PBKDF2" },
-    false,
-    ["deriveKey"]
-  );
-
-  const safeSalt = new Uint8Array(salt).buffer as ArrayBuffer;
-
-  return await subtle.deriveKey(
-    {
-      name: "PBKDF2",
-      salt: safeSalt,
-      iterations: 120000,
-      hash: "SHA-256",
-    },
-    keyMaterial,
+async function key(password: string, salt: Uint8Array) {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: salt as BufferSource, iterations: ITER, hash: "SHA-256" },
+    material,
     { name: "AES-GCM", length: 256 },
     false,
     ["encrypt", "decrypt"]
   );
 }
 
-async function encryptText(password: string, text: string) {
-  const { subtle, rng } = ensureCryptoAvailableOrThrow();
-  const enc = new TextEncoder();
-  const salt = rng.getRandomValues(new Uint8Array(16));
-  const iv = rng.getRandomValues(new Uint8Array(12));
-
-  const key = await deriveKey(password, salt);
-  const encoded = enc.encode(text);
-  const cipher = await subtle.encrypt({ name: "AES-GCM", iv }, key, encoded);
-
-  const result = new Uint8Array(salt.byteLength + iv.byteLength + cipher.byteLength);
-  result.set(salt, 0);
-  result.set(iv, salt.byteLength);
-  result.set(new Uint8Array(cipher), salt.byteLength + iv.byteLength);
-  return bufToBase64(result.buffer);
+async function encrypt(text: string, password: string) {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv }, await key(password, salt), new TextEncoder().encode(text)));
+  const out = new Uint8Array(28 + cipher.length);
+  out.set(salt, 0);
+  out.set(iv, 16);
+  out.set(cipher, 28);
+  return toB64(out);
 }
 
-async function decryptText(password: string, base64Data: string) {
-  const { subtle } = ensureCryptoAvailableOrThrow();
-  const data = new Uint8Array(base64ToBuf(base64Data));
-  if (data.length < 29) throw new Error("Invalid ciphertext data.");
-
-  const salt = data.slice(0, 16);
-  const iv = data.slice(16, 28);
-  const cipher = data.slice(28);
-  const key = await deriveKey(password, salt);
-  const decrypted = await subtle.decrypt({ name: "AES-GCM", iv }, key, cipher);
-  return new TextDecoder().decode(decrypted);
+async function decrypt(b64: string, password: string) {
+  const data = fromB64(b64.trim());
+  if (data.length < 29) throw new Error("short");
+  const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(16, 28) }, await key(password, data.slice(0, 16)), data.slice(28));
+  return new TextDecoder().decode(plain);
 }
 
-/* ---------------------- Component ---------------------- */
+function pwScore(p: string) {
+  let s = 0;
+  if (p.length >= 8) s++;
+  if (p.length >= 14) s++;
+  if (/[A-Z]/.test(p) && /[a-z]/.test(p)) s++;
+  if (/\d/.test(p)) s++;
+  if (/[^A-Za-z0-9]/.test(p)) s++;
+  return Math.min(4, s);
+}
+
 export default function TextEncryptDecrypt() {
   const [mode, setMode] = useState<"encrypt" | "decrypt">("encrypt");
-  const [password, setPassword] = useState("");
-  const [showPassword, setShowPassword] = useState(false);
   const [input, setInput] = useState("");
+  const [password, setPassword] = useState("");
+  const [show, setShow] = useState(false);
   const [output, setOutput] = useState("");
-  const [message, setMessage] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  const runEncryption = async () => {
-    try {
-      ensureCryptoAvailableOrThrow();
-    } catch (err: any) {
-      return setMessage(err.message);
-    }
-    if (!password) return setMessage("⚠️ Enter password");
-    if (!input) return setMessage("⚠️ Enter text to encrypt");
-
-    try {
-      setProcessing(true);
-      const encrypted = await encryptText(password, input);
-      setOutput(encrypted);
-      setMessage("✅ Encrypted successfully");
-    } catch (e: any) {
-      setMessage("❌ Encryption failed: " + e.message);
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const runDecryption = async () => {
-    try {
-      ensureCryptoAvailableOrThrow();
-    } catch (err: any) {
-      return setMessage(err.message);
-    }
-    if (!password) return setMessage("⚠️ Enter password");
-    if (!input) return setMessage("⚠️ Enter base64 ciphertext");
-
-    try {
-      setProcessing(true);
-      const decrypted = await decryptText(password, input);
-      setOutput(decrypted);
-      setMessage("✅ Decrypted successfully");
-    } catch (e: any) {
-      setMessage("❌ Wrong password or invalid data");
-    } finally {
-      setProcessing(false);
-    }
-  };
-
-  const handleCopy = async () => {
-    const text = output || input;
-    if (!text) return;
-    const ok = await copyToClipboard(text);
-    setCopied(ok);
-    setTimeout(() => setCopied(false), 1500);
-  };
-
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (event) => setInput(String(event.target?.result || ""));
-    reader.readAsText(file);
-  };
-
-  const reset = () => {
-    setInput("");
+  const run = async () => {
+    setError(null);
     setOutput("");
-    setPassword("");
-    setMessage("");
+    if (!input.trim()) return setError(mode === "encrypt" ? "Enter a message to encrypt." : "Paste the encrypted text.");
+    if (!password) return setError("Enter a password.");
+    if (!window.crypto?.subtle) return setError("Your browser does not support the Web Crypto API (it requires HTTPS).");
+    setBusy(true);
+    try {
+      setOutput(mode === "encrypt" ? await encrypt(input, password) : await decrypt(input, password));
+    } catch {
+      setError(mode === "decrypt" ? "Decryption failed — the password is wrong or the text was changed." : "Encryption failed.");
+    } finally {
+      setBusy(false);
+    }
   };
+
+  const suggest = () => {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789!@#$%&*";
+    const r = crypto.getRandomValues(new Uint32Array(20));
+    setPassword([...r].map((x) => chars[x % chars.length]).join(""));
+    setShow(true);
+  };
+
+  const share = async () => {
+    try {
+      await navigator.share?.({ title: "Encrypted message", text: output });
+    } catch {}
+  };
+
+  const score = pwScore(password);
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 25 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-    >
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6">
-          Text Encrypt Decrypt – Securely Encrypt & Decrypt Text Online
-        </h1>
-
-        {/* Mode switch */}
-        <div className="flex justify-center mb-4">
-          <button
-            onClick={() => {
-              setMode(mode === "encrypt" ? "decrypt" : "encrypt");
-              setOutput("");
-              setInput("");
-              setMessage("");
-            }}
-            className="px-4 py-2 bg-gray-200 dark:bg-gray-700 rounded-full font-medium text-slate-800 dark:text-slate-100 dark:text-gray-200"
-          >
-            {mode === "encrypt" ? "Switch to Decrypt" : "Switch to Encrypt"}
-          </button>
-        </div>
-
-        {/* Password Field */}
-        <div className="mb-4 relative">
-          <label className="block text-sm font-semibold mb-2">
-            Password
-          </label>
-          <div className="relative">
-            <input
-              type={showPassword ? "text" : "password"}
-              placeholder="Enter your secure password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              className="w-full p-2 sm:p-3 pr-10 rounded-lg border border-gray-300 focus:ring-2 focus:ring-indigo-400 outline-none"
-            />
-            <button
-              type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 transform -translate-y-1/2"
-              title={showPassword ? "Hide Password" : "Show Password"}
-            >
-              {showPassword ? <EyeOff className="h-5 w-5" /> : <Eye className="h-5 w-5" />}
+    <div className="space-y-6">
+      <Segmented
+        ariaLabel="Mode"
+        value={mode}
+        onChange={(m) => { setMode(m); setOutput(""); setError(null); setInput(mode !== m && output ? output : input); }}
+        options={[
+          { value: "encrypt", label: <span className="flex items-center gap-1.5"><Lock className="h-4 w-4" /> Encrypt</span> },
+          { value: "decrypt", label: <span className="flex items-center gap-1.5"><Unlock className="h-4 w-4" /> Decrypt</span> },
+        ]}
+      />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel title={mode === "encrypt" ? "Secret message" : "Encrypted text"}>
+          <div className="space-y-4">
+            <div>
+              <label htmlFor="enc-in" className="sr-only">Input</label>
+              <textarea id="enc-in" value={input} onChange={(e) => setInput(e.target.value)} className={`textarea min-h-[220px] ${mode === "encrypt" ? "font-sans" : ""}`} placeholder={mode === "encrypt" ? "Type the message you want to protect…" : "Paste the Base64 encrypted text…"} spellCheck={mode === "encrypt"} />
+            </div>
+            <div>
+              <label htmlFor="enc-pw" className="label">Password</label>
+              <div className="flex gap-2">
+                <div className="relative flex-1">
+                  <input id="enc-pw" type={show ? "text" : "password"} value={password} onChange={(e) => setPassword(e.target.value)} onKeyDown={(e) => e.key === "Enter" && run()} autoComplete="new-password" className="input pr-11 font-mono" placeholder="Shared secret" />
+                  <button type="button" onClick={() => setShow((s) => !s)} aria-label={show ? "Hide password" : "Show password"} className="absolute right-1.5 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800">
+                    {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  </button>
+                </div>
+                {mode === "encrypt" && (
+                  <button type="button" onClick={suggest} className="btn-secondary" title="Generate a strong password"><WandSparkles className="h-4 w-4" /></button>
+                )}
+              </div>
+              {mode === "encrypt" && password && (
+                <div className="mt-2 grid grid-cols-4 gap-1" aria-label={`Password strength ${score} of 4`}>
+                  {[1, 2, 3, 4].map((i) => (
+                    <div key={i} className={`h-1.5 rounded-full ${i <= score ? (score < 2 ? "bg-rose-500" : score < 3 ? "bg-amber-500" : "bg-emerald-500") : "bg-slate-200 dark:bg-slate-800"}`} />
+                  ))}
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={run} disabled={busy} className="btn-primary w-full">
+              {mode === "encrypt" ? <Lock className="h-4 w-4" /> : <Unlock className="h-4 w-4" />}
+              {busy ? "Working…" : mode === "encrypt" ? "Encrypt message" : "Decrypt message"}
             </button>
           </div>
-        </div>
+        </Panel>
 
-        {/* Input Textarea */}
-        <div className="mb-5">
-          <label className="block text-sm font-semibold mb-2">
-            {mode === "encrypt" ? "Plaintext" : "Ciphertext (Base64)"}
-          </label>
-          <textarea
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            rows={6}
-            placeholder={
-              mode === "encrypt"
-                ? "Enter your message to encrypt..."
-                : "Paste your encrypted Base64 text..."
-            }
-            className="w-full p-3 sm:p-4 rounded-lg border border-gray-300 text-sm font-mono resize-none focus:ring-2 focus:ring-indigo-400"
-          />
-        </div>
-
-        {/* Buttons */}
-        <div className="flex flex-wrap justify-center gap-3 mb-6">
-          {mode === "encrypt" ? (
-            <button
-              onClick={runEncryption}
-              disabled={processing}
-              className="px-6 py-2 bg-green-600 hover:bg-green-700 text-white rounded-full font-semibold"
-            >
-              Encrypt
-            </button>
-          ) : (
-            <button
-              onClick={runDecryption}
-              disabled={processing}
-              className="px-6 py-2 bg-yellow-600 hover:bg-yellow-700 text-white rounded-full font-semibold"
-            >
-              Decrypt
-            </button>
-          )}
-          <button
-            onClick={handleCopy}
-            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full flex items-center gap-2"
-          >
-            <Copy className="h-4 w-4" />
-            {copied ? "Copied!" : "Copy"}
-          </button>
-          <button
-            onClick={reset}
-            className="px-5 py-2 bg-red-500 hover:bg-red-600 text-white rounded-full flex items-center gap-2"
-          >
-            <RefreshCcw className="h-4 w-4" /> Reset
-          </button>
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="px-5 py-2 bg-amber-500 hover:bg-amber-600 text-white rounded-full flex items-center gap-2"
-          >
-            <Upload className="h-4 w-4" /> File
-          </button>
-          <input
-            type="file"
-            ref={fileRef}
-            onChange={handleFile}
-            accept=".txt,.enc"
-            className="hidden"
-          />
-        </div>
-
-        {/* Output */}
-        <div className="mb-5">
-          <label className="block text-sm font-semibold mb-2">
-            Result
-          </label>
-          <div className="min-h-[100px] max-h-[300px] overflow-auto p-3 sm:p-4 rounded-lg border border-gray-300 font-mono text-sm">
-            {output || (
-              <span className="">
-                Result will appear here.
-              </span>
-            )}
-          </div>
-        </div>
-
-        {/* Status */}
-        {message && (
-          <div className="text-center text-sm mb-6 whitespace-pre-line">
-            {message}
-          </div>
-        )}
-
-        {/* Info Section */}
-        <div className="space-y-4">
-          <InfoDropdown
-            title="🔐 About This Tool"
-            content="This tool securely encrypts or decrypts text using AES-GCM encryption with PBKDF2 password derivation. It's fully offline and safe."
-          />
-          <InfoDropdown
-            title="📱 Mobile & Offline Friendly"
-            content="All encryption/decryption happens inside your browser — works perfectly on mobile and desktop without an internet connection."
-          />
-          <InfoDropdown
-            title="⚙️ Security Details"
-            content="It uses AES-GCM 256-bit with random IVs and salt. Your password never leaves your device. AES-GCM also ensures integrity (detects tampering)."
-          />
-          <InfoDropdown
-            title="💾 File Support"
-            content="You can load text from local files and save encrypted results as .enc or decrypted text as .txt."
-          />
-        </div>
+        <Panel
+          title={mode === "encrypt" ? "Encrypted output" : "Decrypted message"}
+          actions={
+            output && (
+              <>
+                <CopyButton text={output} size="sm" />
+                <button type="button" onClick={() => downloadText(output, mode === "encrypt" ? "encrypted.txt" : "decrypted.txt")} className="btn-secondary btn-sm"><Download className="h-4 w-4" /></button>
+                {typeof navigator !== "undefined" && "share" in navigator && (
+                  <button type="button" onClick={share} className="btn-secondary btn-sm" aria-label="Share"><Share2 className="h-4 w-4" /></button>
+                )}
+              </>
+            )
+          }
+        >
+          {error && <div className="mb-4"><Alert kind="error">{error}</Alert></div>}
+          <label htmlFor="enc-out" className="sr-only">Output</label>
+          <textarea id="enc-out" readOnly value={output} className={`textarea min-h-[300px] bg-slate-50 dark:bg-slate-900 ${mode === "decrypt" ? "font-sans" : "break-all"}`} placeholder="The result will appear here." />
+          <p className="hint">AES-256-GCM · PBKDF2-SHA256 (120,000 iterations) · runs entirely in your browser.</p>
+        </Panel>
       </div>
-      {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
-      </div>
-    </motion.div>
-
+      <Alert kind="warn">Share the password separately from the encrypted text (e.g. by phone). If the password is lost, the message cannot be recovered.</Alert>
+    </div>
   );
 }

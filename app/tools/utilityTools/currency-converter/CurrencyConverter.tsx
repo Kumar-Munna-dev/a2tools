@@ -1,307 +1,150 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { motion } from "framer-motion";
-import { ArrowLeftRight, RefreshCcw } from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useEffect, useMemo, useState } from "react";
+import { ArrowLeftRight, RefreshCcw, Star, Loader2 } from "lucide-react";
+import { Alert, CopyButton, Panel, useLocalStorage } from "@/app/components/ui/tool-ui";
 
-interface Rates {
-  [key: string]: number;
-}
+type RateData = { base: string; rates: Record<string, number>; updated: number };
+const CACHE_KEY = "a2-fx-cache";
+const POPULAR = ["USD", "EUR", "INR", "GBP", "JPY", "AED", "CAD", "AUD", "SGD", "CNY", "CHF", "SAR"];
 
-export default function CurrencyConverter() {
-  const [rates, setRates] = useState<Rates>({});
-  const [amount, setAmount] = useState<number>(1);
-  const [fromCurrency, setFromCurrency] = useState<string>("USD");
-  const [toCurrency, setToCurrency] = useState<string>("INR");
-  const [result, setResult] = useState<number>(0);
-  const [loading, setLoading] = useState<boolean>(true);
-const currencyNames: Record<string, string> = {
-  // Major World Currencies
-  USD: "US Dollar 🇺🇸",
-  EUR: "Euro 🇪🇺",
-  INR: "Indian Rupee 🇮🇳",
-  GBP: "British Pound 🇬🇧",
-  JPY: "Japanese Yen 🇯🇵",
-  CNY: "Chinese Yuan 🇨🇳",
-  AUD: "Australian Dollar 🇦🇺",
-  CAD: "Canadian Dollar 🇨🇦",
-  CHF: "Swiss Franc 🇨🇭",
-  NZD: "New Zealand Dollar 🇳🇿",
-  SGD: "Singapore Dollar 🇸🇬",
-  HKD: "Hong Kong Dollar 🇭🇰",
-  KRW: "South Korean Won 🇰🇷",
-  RUB: "Russian Ruble 🇷🇺",
-  ZAR: "South African Rand 🇿🇦",
-  AED: "UAE Dirham 🇦🇪",
-  SAR: "Saudi Riyal 🇸🇦",
-  QAR: "Qatari Riyal 🇶🇦",
-  BHD: "Bahraini Dinar 🇧🇭",
-  OMR: "Omani Rial 🇴🇲",
-  KWD: "Kuwaiti Dinar 🇰🇼",
-
-  // Asian
-  PKR: "Pakistani Rupee 🇵🇰",
-  BDT: "Bangladeshi Taka 🇧🇩",
-  NPR: "Nepalese Rupee 🇳🇵",
-  LKR: "Sri Lankan Rupee 🇱🇰",
-  THB: "Thai Baht 🇹🇭",
-  MYR: "Malaysian Ringgit 🇲🇾",
-  IDR: "Indonesian Rupiah 🇮🇩",
-  VND: "Vietnamese Dong 🇻🇳",
-  PHP: "Philippine Peso 🇵🇭",
-  MNT: "Mongolian Tugrik 🇲🇳",
-
-  // Europe
-  SEK: "Swedish Krona 🇸🇪",
-  NOK: "Norwegian Krone 🇳🇴",
-  DKK: "Danish Krone 🇩🇰",
-  PLN: "Polish Zloty 🇵🇱",
-  HUF: "Hungarian Forint 🇭🇺",
-  CZK: "Czech Koruna 🇨🇿",
-  RON: "Romanian Leu 🇷🇴",
-  HRK: "Croatian Kuna 🇭🇷",
-  BGN: "Bulgarian Lev 🇧🇬",
-  ISK: "Icelandic Krona 🇮🇸",
-  TRY: "Turkish Lira 🇹🇷",
-  UAH: "Ukrainian Hryvnia 🇺🇦",
-  BYN: "Belarusian Ruble 🇧🇾",
-
-  // Middle East & Africa
-  EGP: "Egyptian Pound 🇪🇬",
-  MAD: "Moroccan Dirham 🇲🇦",
-  TND: "Tunisian Dinar 🇹🇳",
-  DZD: "Algerian Dinar 🇩🇿",
-  NGN: "Nigerian Naira 🇳🇬",
-  GHS: "Ghanaian Cedi 🇬🇭",
-  KES: "Kenyan Shilling 🇰🇪",
-  UGX: "Ugandan Shilling 🇺🇬",
-  TZS: "Tanzanian Shilling 🇹🇿",
-  ETB: "Ethiopian Birr 🇪🇹",
-
-  // Americas
-  MXN: "Mexican Peso 🇲🇽",
-  BRL: "Brazilian Real 🇧🇷",
-  ARS: "Argentine Peso 🇦🇷",
-  CLP: "Chilean Peso 🇨🇱",
-  COP: "Colombian Peso 🇨🇴",
-  PEN: "Peruvian Sol 🇵🇪",
-  BOB: "Bolivian Boliviano 🇧🇴",
-  PYG: "Paraguayan Guarani 🇵🇾",
-  UYU: "Uruguayan Peso 🇺🇾",
-  DOP: "Dominican Peso 🇩🇴",
-
-  // Small Nations / Islands
-  JMD: "Jamaican Dollar 🇯🇲",
-  TTD: "Trinidad & Tobago Dollar 🇹🇹",
-  XCD: "East Caribbean Dollar 🇱🇨",
-  BSD: "Bahamian Dollar 🇧🇸",
-  BBD: "Barbadian Dollar 🇧🇧",
-  KYD: "Cayman Islands Dollar 🇰🇾",
-  BZD: "Belize Dollar 🇧🇿",
-
-  // Central Asia
-  KZT: "Kazakhstani Tenge 🇰🇿",
-  UZS: "Uzbekistani Som 🇺🇿",
-  TJS: "Tajikistani Somoni 🇹🇯",
-  AZN: "Azerbaijani Manat 🇦🇿",
-  GEL: "Georgian Lari 🇬🇪",
-  AMD: "Armenian Dram 🇦🇲",
-  IRR: "Iranian Rial 🇮🇷",
-  IQD: "Iraqi Dinar 🇮🇶",
-  AFN: "Afghan Afghani 🇦🇫",
-
-  // Pacific & Oceania
-  FJD: "Fijian Dollar 🇫🇯",
-  WST: "Samoan Tala 🇼🇸",
-  PGK: "Papua New Guinea Kina 🇵🇬",
-  SBD: "Solomon Islands Dollar 🇸🇧",
-  VUV: "Vanuatu Vatu 🇻🇺",
-  TOP: "Tongan Paʻanga 🇹🇴",
-
-  // Others
-  MADAGASCAR: "Malagasy Ariary 🇲🇬",
-  MUR: "Mauritian Rupee 🇲🇺",
-  SCR: "Seychellois Rupee 🇸🇨",
-  XAF: "CFA Franc (Central Africa) 🌍",
-  XOF: "CFA Franc (West Africa) 🌍",
-  XPF: "CFP Franc 🇵🇫",
-  GYD: "Guyanese Dollar 🇬🇾",
-  SRD: "Surinamese Dollar 🇸🇷",
-  BWP: "Botswana Pula 🇧🇼",
-  LSL: "Lesotho Loti 🇱🇸",
-  SZL: "Eswatini Lilangeni 🇸🇿",
-  MWK: "Malawian Kwacha 🇲🇼",
-  ZMW: "Zambian Kwacha 🇿🇲",
-  MZN: "Mozambican Metical 🇲🇿",
-  BIF: "Burundian Franc 🇧🇮",
-  RWF: "Rwandan Franc 🇷🇼",
+let names: Intl.DisplayNames | null = null;
+const nameOf = (code: string) => {
+  try {
+    names ??= new Intl.DisplayNames(["en"], { type: "currency" });
+    return names.of(code) ?? code;
+  } catch {
+    return code;
+  }
+};
+const fmt = (n: number, code: string) => {
+  try {
+    return new Intl.NumberFormat(undefined, { style: "currency", currency: code, maximumFractionDigits: n !== 0 && Math.abs(n) < 1 ? 6 : 2 }).format(n);
+  } catch {
+    return `${n.toFixed(2)} ${code}`;
+  }
 };
 
-  // 🧠 Fetch exchange rates
-  useEffect(() => {
-    const fetchRates = async () => {
-      try {
-        const res = await fetch("https://open.er-api.com/v6/latest/USD");
-        const data = await res.json();
-        if (data.result === "success") {
-          setRates(data.rates);
-          localStorage.setItem("currencyRates", JSON.stringify(data.rates));
-        } else {
-          throw new Error("API failed");
+export default function CurrencyConverter() {
+  const [data, setData] = useState<RateData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [amount, setAmount] = useState("1");
+  const [from, setFrom] = useLocalStorage("a2-fx-from", "USD");
+  const [to, setTo] = useLocalStorage("a2-fx-to", "INR");
+  const [favs, setFavs] = useLocalStorage<string[]>("a2-fx-favs", ["EUR", "GBP", "INR", "JPY", "AED"]);
+
+  const load = async (force = false) => {
+    setError(null);
+    setLoading(true);
+    try {
+      if (!force) {
+        const cached = localStorage.getItem(CACHE_KEY);
+        if (cached) {
+          const c = JSON.parse(cached) as RateData;
+          if (Date.now() - c.updated < 6 * 3600 * 1000) {
+            setData(c);
+            setLoading(false);
+            return;
+          }
         }
-      } catch (err) {
-        console.error("⚠️ Using offline rates");
-        const cached = localStorage.getItem("currencyRates");
-        if (cached) setRates(JSON.parse(cached));
-      } finally {
-        setLoading(false);
       }
-    };
-    fetchRates();
-  }, []);
-
-  // 💱 Convert values
-  useEffect(() => {
-    if (!rates[fromCurrency] || !rates[toCurrency]) return;
-    const converted = (amount / rates[fromCurrency]) * rates[toCurrency];
-    setResult(converted);
-  }, [amount, fromCurrency, toCurrency, rates]);
-
-  const handleSwap = () => {
-    const temp = fromCurrency;
-    setFromCurrency(toCurrency);
-    setToCurrency(temp);
+      const res = await fetch("https://open.er-api.com/v6/latest/USD");
+      const j = await res.json();
+      if (j.result !== "success") throw new Error();
+      const d: RateData = { base: "USD", rates: j.rates, updated: (j.time_last_update_unix ?? Date.now() / 1000) * 1000 };
+      localStorage.setItem(CACHE_KEY, JSON.stringify(d));
+      setData(d);
+    } catch {
+      const cached = localStorage.getItem(CACHE_KEY);
+      if (cached) setData(JSON.parse(cached));
+      setError("Could not fetch live rates. Showing the last saved rates if available.");
+    } finally {
+      setLoading(false);
+    }
   };
 
-  const formatNumber = (num: number) =>
-    new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 }).format(num);
+  useEffect(() => {
+    load();
+  }, []);
 
-  if (loading) {
-    return (
-      <main className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-900 dark:bg-slate-800">
-        <div className="text-gray-700 dark:text-gray-300">Fetching live exchange rates...</div>
-      </main>
-    );
-  }
+  const codes = useMemo(() => (data ? Object.keys(data.rates).sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : POPULAR), [data]);
+  const rate = (a: string, b: string) => (data?.rates[a] && data?.rates[b] ? data.rates[b] / data.rates[a] : NaN);
+  const amt = parseFloat(amount);
+  const result = amt * rate(from, to);
+  const toggleFav = (c: string) => setFavs((f) => (f.includes(c) ? f.filter((x) => x !== c) : [...f, c]));
+
+  const Select = ({ value, onChange, label }: { value: string; onChange: (v: string) => void; label: string }) => (
+    <select value={value} onChange={(e) => onChange(e.target.value)} className="input" aria-label={label}>
+      <optgroup label="Popular">
+        {POPULAR.map((c) => <option key={`p-${c}`} value={c}>{c} — {nameOf(c)}</option>)}
+      </optgroup>
+      <optgroup label="All currencies">
+        {codes.map((c) => <option key={c} value={c}>{c} — {nameOf(c)}</option>)}
+      </optgroup>
+    </select>
+  );
 
   return (
-  <motion.div
-        initial={{ opacity: 0, y: 25 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.6 }}
-        className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-      >
-        <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        <h1 className="text-3xl font-bold text-center mb-8">
-          Currency Converter – Convert Exchange Rates Online
-        </h1>
-
-        {/* Conversion Inputs */}
-        <div className="grid sm:grid-cols-3 gap-4 items-center mb-8">
-          {/* From */}
-          <div className="p-4 rounded-xl border border-gray-200  shadow-inner">
-            <label className="text-sm  mb-1 block">
-              From
-            </label>
-            <input
-              type="number"
-              value={amount}
-              onChange={(e) => setAmount(Number(e.target.value))}
-              className="w-full p-2 rounded-lg border   mb-2 outline-none focus:ring-2 focus:ring-green-400"
-            />
-            <select
-              value={fromCurrency}
-              onChange={(e) => setFromCurrency(e.target.value)}
-              className="w-full p-2 rounded-lg border dark:border-slate-700 bg-slate-50 dark:bg-slate-900  text-slate-800 dark:text-slate-100"
-            >
-              {Object.keys(currencyNames).map((code) => (
-                <option key={code} value={code}>
-                  {code} – {currencyNames[code]}
-                </option>
-              ))}
-            </select>
+    <div className="space-y-6">
+      {error && <Alert kind="warn">{error}</Alert>}
+      <Panel>
+        <div className="grid items-end gap-4 md:grid-cols-[1fr_auto_1fr]">
+          <div className="space-y-2">
+            <label htmlFor="fx-amt" className="label">Amount</label>
+            <input id="fx-amt" type="number" inputMode="decimal" min="0" value={amount} onChange={(e) => setAmount(e.target.value)} className="input h-14 text-2xl font-semibold tabular-nums" />
+            <Select value={from} onChange={setFrom} label="From currency" />
           </div>
-
-          {/* Swap */}
-          <div className="flex justify-center">
-            <motion.button
-              whileTap={{ rotate: 180, scale: 0.9 }}
-              onClick={handleSwap}
-              className="p-4 bg-indigo-600 hover:bg-indigo-400 text-slate-50 rounded-full shadow-lg hover:shadow-2xl transition-all"
-            >
-              <ArrowLeftRight className="h-6 w-6" />
-            </motion.button>
-          </div>
-
-          {/* To */}
-          <div className="p-4 rounded-xl border border-slate-200 shadow-inner">
-            <label className="text-sm mb-1 block">
-              To
-            </label>
-            <input
-              type="text"
-              readOnly
-              value={formatNumber(result)}
-              className="w-full p-2 rounded-lg border  mb-2 outline-none focus:ring-2 focus:ring-blue-400"
-            />
-            <select
-              value={toCurrency}
-              onChange={(e) => setToCurrency(e.target.value)}
-              className="w-full p-2 rounded-lg border dark:border-slate-700 bg-slate-50 dark:bg-slate-900 dark:bg-slate-800 text-slate-800 dark:text-slate-100 dark:text-gray-100"
-            >
-              {Object.keys(currencyNames).map((code) => (
-                <option key={code} value={code}>
-                  {code} – {currencyNames[code]}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Reset */}
-        <div className="flex justify-center mb-10">
-          <button
-            onClick={() => {
-              setAmount(1);
-              setFromCurrency("USD");
-              setToCurrency("INR");
-            }}
-            className="flex items-center gap-2 px-6 py-2.5 bg-linear-to-r from-purple-500 to-blue-500 hover:from-blue-600 hover:to-purple-500 text-white font-medium rounded-full shadow-md hover:shadow-lg transition-all"
-          >
-            <RefreshCcw className="h-4 w-4" /> Reset
+          <button type="button" onClick={() => { setFrom(to); setTo(from); }} className="btn-secondary mx-auto mb-14 h-12 w-12 rounded-full p-0 md:mb-[3.25rem]" aria-label="Swap currencies">
+            <ArrowLeftRight className="h-5 w-5" />
           </button>
+          <div className="space-y-2">
+            <span className="label">Converted</span>
+            <div className="flex h-14 items-center justify-between gap-2 rounded-xl border border-brand-200 bg-brand-50 px-3.5 dark:border-brand-500/30 dark:bg-brand-500/10">
+              <output className="truncate text-2xl font-bold tabular-nums text-brand-700 dark:text-brand-300" aria-live="polite">
+                {loading && !data ? <Loader2 className="h-5 w-5 animate-spin" /> : Number.isFinite(result) ? fmt(result, to) : "—"}
+              </output>
+              <CopyButton text={Number.isFinite(result) ? result.toFixed(4) : ""} label="" size="sm" className="btn-ghost" />
+            </div>
+            <Select value={to} onChange={setTo} label="To currency" />
+          </div>
         </div>
+        <div className="mt-5 flex flex-wrap gap-2">
+          {[1, 10, 100, 1000, 10000].map((n) => (
+            <button key={n} type="button" onClick={() => setAmount(String(n))} className={`chip ${amt === n ? "chip-active" : ""}`}>{n.toLocaleString()}</button>
+          ))}
+        </div>
+        <div className="mt-5 flex flex-col gap-2 border-t border-slate-200 pt-4 text-sm text-slate-600 dark:border-slate-800 dark:text-slate-400 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p>1 {from} = <strong className="text-slate-900 dark:text-white">{Number.isFinite(rate(from, to)) ? rate(from, to).toFixed(6) : "—"}</strong> {to}</p>
+            <p>1 {to} = <strong className="text-slate-900 dark:text-white">{Number.isFinite(rate(to, from)) ? rate(to, from).toFixed(6) : "—"}</strong> {from}</p>
+          </div>
+          <div className="flex items-center gap-3">
+            {data && <span className="text-xs">Rates updated {new Date(data.updated).toLocaleString()}</span>}
+            <button type="button" onClick={() => load(true)} disabled={loading} className="btn-secondary btn-sm"><RefreshCcw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh</button>
+          </div>
+        </div>
+      </Panel>
 
-        {/* Info */}
-        <div className="space-y-6">
-          <InfoDropdown
-            title="🌍 What Is a Currency Converter?"
-            content="A currency converter lets you instantly convert values between different world currencies based on live exchange rates. It's essential for travelers, traders, and global businesses."
-          />
-          <InfoDropdown
-            title="📈 How Are Rates Calculated?"
-            content="We use live rates from Open Exchange Rate API. The tool automatically updates to reflect the latest global market rates and stores offline copies for reliability."
-          />
-          <InfoDropdown
-            title="🔁 Why Show Country Flags?"
-            content="Showing both currency codes and flags (like USD – 🇺🇸 US Dollar) makes it easier to identify and select the right currency without confusion."
-          />
-          <InfoDropdown
-            title="🔒 Offline Support"
-            content="Rates are cached in your browser’s localStorage so you can perform conversions even without an active internet connection."
-          />
-          <InfoDropdown
-            title="🌐 Supported Currencies"
-            content="Supports all major world currencies including USD, EUR, INR, GBP, JPY, CAD, AUD, CNY, AED, SAR, and more."
-          />
+      <Panel title={`${Number.isFinite(amt) ? amt.toLocaleString() : 0} ${from} in your favourite currencies`}>
+        <ul className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+          {favs.filter((c) => c !== from).map((c) => (
+            <li key={c} className="flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2.5 dark:border-slate-800">
+              <button type="button" onClick={() => setTo(c)} className="min-w-0 flex-1 text-left">
+                <span className="block text-xs text-slate-500 dark:text-slate-400">{c} · {nameOf(c)}</span>
+                <span className="block truncate font-semibold tabular-nums text-slate-900 dark:text-white">{Number.isFinite(amt * rate(from, c)) ? fmt(amt * rate(from, c), c) : "—"}</span>
+              </button>
+              <button type="button" onClick={() => toggleFav(c)} className="btn-ghost btn-sm" aria-label={`Remove ${c} from favourites`}><Star className="h-4 w-4 fill-amber-400 text-amber-400" /></button>
+            </li>
+          ))}
+        </ul>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {POPULAR.filter((c) => !favs.includes(c)).map((c) => (
+            <button key={c} type="button" onClick={() => toggleFav(c)} className="chip"><Star className="h-3 w-3" /> {c}</button>
+          ))}
         </div>
-        </div>
-              <div className="order-2  sm:order-1">
-                <RelatedTools currentTool="Utility" />
-              </div>
-      </motion.div>
-
+      </Panel>
+      <p className="hint">Mid-market reference rates from open.er-api.com, refreshed daily. Banks and card providers add their own margin, so check before you make a payment.</p>
+    </div>
   );
 }

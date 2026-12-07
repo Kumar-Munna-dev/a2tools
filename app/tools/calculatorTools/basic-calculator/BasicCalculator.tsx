@@ -1,156 +1,187 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
-import RelatedTools from "@/app/components/RelatedTools";
-import ToolSEO from "@/app/components/ToolSEO";
+import { useCallback, useEffect, useState } from "react";
+import { Delete, History, Trash2 } from "lucide-react";
 import { evaluateMath } from "@/app/utils/calculators";
+import { Panel } from "@/app/components/ui/tool-ui";
+
+type Entry = { expr: string; result: string };
+const OPS = "+−×÷";
+const toMath = (s: string) => s.replace(/×/g, "*").replace(/÷/g, "/").replace(/−/g, "-").replace(/(\d+(?:\.\d+)?)%/g, "($1/100)");
 
 export default function BasicCalculator() {
-  const [display, setDisplay] = useState("0");
-  const [lastResult, setLastResult] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement | null>(null);
+  const [expr, setExpr] = useState("");
+  const [result, setResult] = useState<string | null>(null);
+  const [history, setHistory] = useState<Entry[]>([]);
+  const [memory, setMemory] = useState(0);
 
-  const isOperator = (ch: string) => ["+", "-", "*", "/", "."].includes(ch);
+  const preview = expr && !result ? evaluateMath(toMath(expr.replace(/[+−×÷.]$/, ""))) : "";
 
-  const handleClick = (value: string) => {
-    setDisplay((prev) => {
-      if (value === "C") {
-        setLastResult(null);
-        return "0";
-      }
-      if (value === "=") {
-        const res = evaluateMath(prev);
-        setLastResult(prev + " =");
-        return res;
-      }
-      
-      if (prev === "Error" || prev.startsWith("Error")) {
-        return isOperator(value) ? "0" + value : value;
-      }
+  const press = useCallback(
+    (k: string) => {
+      setExpr((prev) => {
+        let cur = prev;
+        if (result !== null) {
+          // continue from the last result when an operator is pressed, otherwise start fresh
+          cur = OPS.includes(k) || k === "%" ? result : "";
+          setResult(null);
+        }
+        const last = cur.slice(-1);
+        if (OPS.includes(k)) {
+          if (!cur) return k === "−" ? "−" : "";
+          if (OPS.includes(last)) return cur.slice(0, -1) + k;
+          return cur + k;
+        }
+        if (k === ".") {
+          const seg = cur.split(/[+−×÷]/).pop() ?? "";
+          if (seg.includes(".")) return cur;
+          return cur + (seg === "" ? "0." : ".");
+        }
+        if (k === "%") return /\d$/.test(cur) ? cur + "%" : cur;
+        if (cur === "0") return k;
+        return cur + k;
+      });
+    },
+    [result]
+  );
 
-      const lastChar = prev[prev.length - 1];
+  const equals = useCallback(() => {
+    if (!expr) return;
+    const clean = expr.replace(/[+−×÷.]$/, "");
+    const r = evaluateMath(toMath(clean));
+    if (!r || r.startsWith("Error")) {
+      setResult("Error");
+      return;
+    }
+    setHistory((h) => [{ expr: clean, result: r }, ...h].slice(0, 30));
+    setResult(r);
+    setExpr(clean);
+  }, [expr]);
 
-      // Prevent double operators
-      if (isOperator(value) && isOperator(lastChar)) return prev.slice(0, -1) + value;
+  const back = useCallback(() => {
+    if (result !== null) {
+      setResult(null);
+      return;
+    }
+    setExpr((p) => p.slice(0, -1));
+  }, [result]);
 
-      // Prevent multiple dots in same number
-      if (value === ".") {
-        const lastOpIndex = Math.max(
-          prev.lastIndexOf("+"),
-          prev.lastIndexOf("-"),
-          prev.lastIndexOf("*"),
-          prev.lastIndexOf("/")
-        );
-        const currentNumber = prev.slice(lastOpIndex + 1);
-        if (currentNumber.includes(".")) return prev;
-      }
+  const clear = useCallback(() => {
+    setExpr("");
+    setResult(null);
+  }, []);
 
-      if (prev === "0" && !isOperator(value)) return value;
-      return prev + value;
-    });
+  const toggleSign = () => {
+    const base = result ?? expr;
+    const m = base.match(/^(.*?)(−?)(\d+\.?\d*%?)$/);
+    if (!m) return;
+    setResult(null);
+    setExpr(m[1] + (m[2] ? "" : "−") + m[3]);
   };
 
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      const allowed = "0123456789+-*/.=()";
-      if (allowed.includes(e.key)) handleClick(e.key);
-      if (e.key === "Enter") handleClick("=");
-      if (e.key === "Backspace") setDisplay((prev) => (prev.length > 1 ? prev.slice(0, -1) : "0"));
-      if (e.key.toLowerCase() === "c") handleClick("C");
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement;
+      if (t.tagName === "INPUT" || t.tagName === "TEXTAREA") return;
+      const map: Record<string, string> = { "*": "×", "/": "÷", "-": "−", "+": "+", x: "×" };
+      if (/^[0-9.%]$/.test(e.key)) press(e.key);
+      else if (map[e.key]) {
+        e.preventDefault();
+        press(map[e.key]);
+      } else if (e.key === "Enter" || e.key === "=") {
+        e.preventDefault();
+        equals();
+      } else if (e.key === "Backspace") back();
+      else if (e.key === "Escape" || e.key.toLowerCase() === "c") clear();
     };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, []);
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [press, equals, back, clear]);
 
-  useEffect(() => {
-    const el = inputRef.current;
-    if (el) requestAnimationFrame(() => (el.scrollLeft = el.scrollWidth));
-  }, [display]);
+  const current = Number(result && result !== "Error" ? result : preview && !preview.startsWith("Error") ? preview : NaN);
 
-  const buttons = ["7", "8", "9", "/", "4", "5", "6", "*", "1", "2", "3", "-", "0", ".", "=", "+"];
+  const keys: { k: string; label?: React.ReactNode; cls?: string; on?: () => void; aria?: string }[] = [
+    { k: "C", on: clear, cls: "text-rose-600 dark:text-rose-400" },
+    { k: "±", on: toggleSign },
+    { k: "%", on: () => press("%") },
+    { k: "÷", cls: "op" },
+    { k: "7" }, { k: "8" }, { k: "9" }, { k: "×", cls: "op" },
+    { k: "4" }, { k: "5" }, { k: "6" }, { k: "−", cls: "op" },
+    { k: "1" }, { k: "2" }, { k: "3" }, { k: "+", cls: "op" },
+    { k: "back", label: <Delete className="mx-auto h-5 w-5" />, on: back, aria: "Backspace" },
+    { k: "0" }, { k: "." },
+    { k: "=", on: equals, cls: "eq" },
+  ];
 
   return (
-    <>
-      <main className="flex flex-col lg:flex-row items-center lg:items-start gap-10 p-4 sm:p-8 dark:bg-slate-950 dark:text-slate-100">
-        
-        <section className="flex flex-col gap-6 w-full max-w-2xl mx-auto order-1 lg:order-2" aria-label="Online Basic Calculator">
-          <div className="text-center">
-            <h1 className="text-3xl font-bold text-slate-800 dark:text-slate-100 mb-2">Basic Calculator</h1>
-            <p className="text-slate-600 dark:text-slate-400">Perform standard arithmetic calculations instantly.</p>
+    <div className="mx-auto grid max-w-4xl gap-6 md:grid-cols-[minmax(0,1fr)_280px]">
+      <div className="card overflow-hidden p-4 sm:p-6">
+        <div className="mb-4 rounded-2xl bg-slate-900 px-5 py-5 text-right dark:bg-slate-950" aria-live="polite">
+          <div className="min-h-6 truncate font-mono text-sm text-slate-400">{result !== null ? `${expr} =` : preview && !preview.startsWith("Error") && /[+−×÷%]/.test(expr) ? `= ${preview}` : " "}</div>
+          <div className="mt-1 truncate font-mono text-4xl font-semibold tabular-nums text-white sm:text-5xl">{result ?? (expr || "0")}</div>
+          <div className="mt-2 flex justify-between text-[11px] text-slate-500">
+            <span>{memory ? `M = ${memory}` : ""}</span>
+            <span>Keyboard supported</span>
           </div>
+        </div>
+        <div className="mb-3 grid grid-cols-4 gap-2">
+          {[
+            ["MC", () => setMemory(0)],
+            ["MR", () => memory && (setResult(null), setExpr((p) => (p && !OPS.includes(p.slice(-1)) ? p : p + String(memory))))],
+            ["M+", () => Number.isFinite(current) && setMemory((m) => +(m + current).toPrecision(14))],
+            ["M−", () => Number.isFinite(current) && setMemory((m) => +(m - current).toPrecision(14))],
+          ].map(([l, fn]) => (
+            <button key={l as string} type="button" onClick={fn as () => void} className="btn-ghost btn-sm rounded-lg font-mono">{l as string}</button>
+          ))}
+        </div>
+        <div className="grid grid-cols-4 gap-2 sm:gap-3">
+          {keys.map(({ k, label, cls, on, aria }) => (
+            <button
+              key={k}
+              type="button"
+              aria-label={aria ?? k}
+              onClick={on ?? (() => press(k))}
+              className={`h-14 rounded-2xl text-xl font-semibold transition active:scale-95 sm:h-16 ${
+                cls === "op"
+                  ? "bg-brand-50 text-brand-700 hover:bg-brand-100 dark:bg-brand-500/15 dark:text-brand-300 dark:hover:bg-brand-500/25"
+                  : cls === "eq"
+                    ? "bg-brand-600 text-white shadow-lg shadow-brand-600/25 hover:bg-brand-700 dark:bg-brand-500 dark:hover:bg-brand-400"
+                    : `bg-slate-100 text-slate-800 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-slate-700 ${cls ?? ""}`
+              }`}
+            >
+              {label ?? k}
+            </button>
+          ))}
+        </div>
+      </div>
 
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-4 sm:p-6 rounded-2xl shadow-sm">
-            <div className="mb-4 text-right">
-              <div className="min-h-[24px] text-sm text-slate-500 mb-1">{lastResult}</div>
-              <input
-                ref={inputRef}
-                type="text"
-                readOnly
-                value={display}
-                aria-label="Calculator display"
-                className="w-full bg-slate-50 dark:bg-slate-950 text-right text-3xl sm:text-4xl font-mono text-slate-800 dark:text-slate-100 p-4 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none overflow-x-auto whitespace-nowrap"
-                style={{ caretColor: "transparent" }}
-              />
-            </div>
-
-            <div className="grid grid-cols-4 gap-2 sm:gap-3">
-              {buttons.map((btn) => {
-                const isOp = ["+", "-", "*", "/", "="].includes(btn);
-                return (
-                  <button
-                    key={btn}
-                    onClick={() => handleClick(btn)}
-                    className={`py-4 sm:py-5 rounded-xl text-xl sm:text-2xl font-medium transition-transform active:scale-95 shadow-sm ${
-                      isOp
-                        ? "bg-indigo-600 hover:bg-indigo-700 text-white border-transparent"
-                        : "bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-slate-700"
-                    } border`}
-                  >
-                    {btn === "/" ? "÷" : btn === "*" ? "×" : btn}
-                  </button>
-                );
-              })}
-              
-              <button
-                onClick={() => handleClick("C")}
-                className="col-span-2 py-4 sm:py-5 rounded-xl font-medium text-xl bg-red-100 hover:bg-red-200 dark:bg-red-900/30 dark:hover:bg-red-900/50 text-red-700 dark:text-red-400 border border-red-200 dark:border-red-800 transition-transform active:scale-95"
-              >
-                Clear All
-              </button>
-              <button
-                onClick={() => setDisplay((prev) => (prev.length > 1 ? prev.slice(0, -1) : "0"))}
-                className="col-span-2 py-4 sm:py-5 rounded-xl font-medium text-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 transition-transform active:scale-95"
-              >
-                ⌫ Backspace
-              </button>
-            </div>
-          </div>
-
-          <ToolSEO 
-            title="Basic Calculator"
-            howToUse={[
-              "Click the numbers or use your keyboard to input values.",
-              "Select your mathematical operator (+, -, *, /).",
-              "Click equals (=) or press Enter to get the exact result."
-            ]}
-            features={[
-              "Standard arithmetic operations (Add, Subtract, Multiply, Divide)",
-              "Safe mathematical evaluation (No JavaScript execution errors)",
-              "Keyboard support for quick typing",
-              "100% client-side instant calculation"
-            ]}
-            faqs={[
-              { question: "Does this support keyboard input?", answer: "Yes, you can use your number pad for rapid calculations, including Backspace and Enter." },
-              { question: "Are my calculations saved?", answer: "No, all calculations are temporary and vanish when you reload the page. Nothing is sent to a server." }
-            ]}
-          />
-        </section>
-
-        <aside className="w-full lg:w-80 order-2 lg:order-1 flex-shrink-0">
-          <RelatedTools currentTool="Calculator" />
-        </aside>
-
-      </main>
-    </>
+      <Panel
+        title={<span className="flex items-center gap-2"><History className="h-4 w-4" /> History</span>}
+        actions={history.length > 0 && <button type="button" onClick={() => setHistory([])} className="btn-ghost btn-sm" aria-label="Clear history"><Trash2 className="h-4 w-4" /></button>}
+      >
+        {history.length ? (
+          <ul className="max-h-[420px] space-y-1 overflow-y-auto">
+            {history.map((h, i) => (
+              <li key={i}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setExpr(h.result);
+                    setResult(null);
+                  }}
+                  className="w-full rounded-lg px-3 py-2 text-right hover:bg-slate-100 dark:hover:bg-slate-800"
+                  title="Use this result"
+                >
+                  <span className="block truncate font-mono text-xs text-slate-500 dark:text-slate-400">{h.expr} =</span>
+                  <span className="block truncate font-mono text-lg font-semibold text-slate-900 dark:text-white">{h.result}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-slate-500 dark:text-slate-400">Your calculations will appear here. Click one to reuse the result.</p>
+        )}
+      </Panel>
+    </div>
   );
 }

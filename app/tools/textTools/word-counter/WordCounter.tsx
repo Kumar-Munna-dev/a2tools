@@ -1,175 +1,170 @@
 "use client";
 
-import { useState, useMemo } from "react";
-import { motion } from "framer-motion";
-import { Clipboard, Trash2 } from "lucide-react";
-import { useToast } from "../../../components/ui";
-import { Button } from "../../../components/ui";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useMemo, useState } from "react";
+import { Trash2, Download, ClipboardPaste } from "lucide-react";
+import { CopyButton, Panel, Stat, Toggle, downloadText, useLocalStorage } from "@/app/components/ui/tool-ui";
 
-interface StatCardProps {
-  label: string;
-  value: number | string;
+const STOP_WORDS = new Set(
+  "a an and are as at be but by for from has have he her his i if in into is it its me my no not of on or our she so that the their them they this to was we were what when which who will with you your".split(" ")
+);
+
+const LIMITS = [
+  { label: "X / Twitter post", max: 280 },
+  { label: "Meta description", max: 160 },
+  { label: "SEO title", max: 60 },
+  { label: "Instagram caption", max: 2200 },
+  { label: "SMS message", max: 160 },
+];
+
+function fmtTime(minutes: number) {
+  if (minutes <= 0) return "0 sec";
+  if (minutes < 1) return `${Math.max(1, Math.round(minutes * 60))} sec`;
+  const m = Math.floor(minutes);
+  const s = Math.round((minutes - m) * 60);
+  return s ? `${m} min ${s} sec` : `${m} min`;
 }
 
-const InfoDropdown = ({ title, content }: { title: string, content: string }) => (
-  <div className="border-b border-slate-200 py-4 dark:border-slate-700">
-    <details className="group">
-      <summary className="flex cursor-pointer list-none items-center justify-between font-medium">
-        <span className="text-lg text-slate-800 dark:text-slate-200">{title}</span>
-        <span className="transition group-open:rotate-180 text-slate-500">
-          <svg fill="none" height="24" shapeRendering="geometricPrecision" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.5" viewBox="0 0 24 24" width="24"><path d="M6 9l6 6 6-6"></path></svg>
-        </span>
-      </summary>
-      <p className="group-open:animate-fadeIn mt-3 text-slate-600 dark:text-slate-400">
-        {content}
-      </p>
-    </details>
-  </div>
-);
-
-const StatCard: React.FC<StatCardProps> = ({ label, value }) => (
-  <div className="bg-slate-50 dark:bg-slate-800/50 shadow-md hover:shadow-lg transition-shadow p-5 rounded-xl text-center flex flex-col justify-center items-center">
-    <p className="text-sm sm:text-base text-slate-600 dark:text-slate-300 font-medium">{label}</p>
-    <p className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-slate-100 mt-2">{value}</p>
-  </div>
-);
-
-const WordCounter: React.FC = () => {
-  const [text, setText] = useState("");
-  const { toast } = useToast();
+export default function WordCounter() {
+  const [text, setText] = useLocalStorage("a2-word-counter", "");
+  const [ignoreStop, setIgnoreStop] = useState(true);
 
   const stats = useMemo(() => {
-    const trimmedText = text.trim();
-    const words = trimmedText.split(/\s+/).filter(Boolean);
-    const characters = text.length;
-    const sentences = text.match(/[^.!?]+[.!?]+["]?/g) || [];
-    const paragraphs = trimmedText.split("\n").filter((p) => p.trim() !== "").length;
-    const readingTime = Math.ceil(words.length / 200); // Avg 200 wpm
+    const trimmed = text.trim();
+    const words = trimmed ? trimmed.match(/[\p{L}\p{N}'’-]+/gu) ?? [] : [];
+    const sentences = trimmed ? trimmed.split(/[.!?।]+(?:\s|$)/).filter((s) => s.trim()).length : 0;
+    const paragraphs = trimmed ? trimmed.split(/\n\s*\n/).filter((p) => p.trim()).length : 0;
+    const lines = text ? text.split(/\n/).length : 0;
+    const chars = text.length;
+    const charsNoSpaces = text.replace(/\s/g, "").length;
+    const unique = new Set(words.map((w) => w.toLowerCase())).size;
+    const avgWord = words.length ? words.reduce((a, w) => a + w.length, 0) / words.length : 0;
+    const longest = words.reduce((a, w) => (w.length > a.length ? w : a), "");
+
+    const freq = new Map<string, number>();
+    for (const w of words) {
+      const k = w.toLowerCase();
+      if (ignoreStop && (STOP_WORDS.has(k) || k.length < 3)) continue;
+      freq.set(k, (freq.get(k) ?? 0) + 1);
+    }
+    const keywords = [...freq.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10);
 
     return {
-      words: words.length,
-      characters,
-      sentences: sentences.length,
-      paragraphs,
-      readingTime: `${readingTime} min`,
+      words: words.length, sentences, paragraphs, lines, chars, charsNoSpaces, unique, avgWord, longest, keywords,
+      reading: words.length / 238, speaking: words.length / 150,
     };
-  }, [text]);
+  }, [text, ignoreStop]);
 
-  const handleClear = () => {
-    setText("");
-    toast({
-      title: "Text Cleared!",
-      description: "The text area has been reset.",
-    });
-  };
-
-  const handleCopy = () => {
-    if (!text) {
-      toast({
-        variant: "destructive",
-        title: "Nothing to Copy",
-        description: "The text area is empty.",
-      });
-      return;
-    }
-
-    navigator.clipboard.writeText(text);
-    toast({
-      title: "Copied to Clipboard!",
-      description: "Your text has been copied successfully.",
-    });
+  const paste = async () => {
+    try {
+      setText(await navigator.clipboard.readText());
+    } catch {}
   };
 
   return (
-    <div className="dark:bg-slate-950 dark:text-slate-100 min-h-screen">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
-        <motion.div
-          initial={{ opacity: 0, y: 20 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.5 }}
-          className="lg:grid lg:grid-cols-12 lg:gap-12 items-start"
-        >
-          {/* Main Content */}
-          <div className="lg:col-span-8 flex flex-col gap-6">
-            <div className="text-center">
-              <h1 className="text-3xl sm:text-4xl font-bold text-slate-900 dark:text-slate-100">Word Counter</h1>
-              <p className="mt-3 text-center text-sm sm:text-base text-slate-600 dark:text-slate-400 max-w-2xl mx-auto">
-                Paste or type your text below to instantly analyze word count, characters, sentences, paragraphs, and estimated reading time.
-              </p>
-            </div>
-
-            {/* Stats Grid */}
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4">
-              <StatCard label="Words" value={stats.words} />
-              <StatCard label="Characters" value={stats.characters} />
-              <StatCard label="Sentences" value={stats.sentences} />
-              <StatCard label="Paragraphs" value={stats.paragraphs} />
-              <StatCard label="Reading Time" value={stats.readingTime} />
-            </div>
-
-            {/* Textarea */}
-            <textarea
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              className="w-full h-[200px] sm:h-[250px] md:h-[300px] p-4 sm:p-5 border border-slate-300 dark:border-slate-700 rounded-xl focus:ring-2 focus:ring-indigo-500 focus:border-transparent outline-none shadow-sm transition-all resize-y bg-white dark:bg-slate-900"
-              placeholder="Start typing or paste your text here..."
-            />
-            {/* Action Buttons */}
-            <div className="flex flex-col sm:flex-row gap-3 sm:gap-4">
-              <Button
-                onClick={handleCopy}
-                className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-indigo-600 text-white hover:bg-indigo-700"
-                aria-label="Copy text"
-              >
-                <Clipboard size={18} />
-                <span>Copy Text</span>
-              </Button>
-
-              <Button
-                onClick={handleClear}
-                className="flex-1 flex items-center justify-center gap-2 rounded-xl bg-red-600 text-white hover:bg-red-700"
-                aria-label="Clear text"
-              >
-                <Trash2 size={18} />
-                <span>Clear Text</span>
-              </Button>
-            </div>
-          </div>
-
-          {/* Sidebar */}
-          <div className="lg:col-span-4 mt-10 lg:mt-0">
-            <RelatedTools currentTool="Text" />
-          </div>
-        </motion.div>
-
-        {/* SEO & Info Section */}
-        <div className="mt-16 pt-12 border-t border-slate-200 dark:border-slate-800">
-          <h2 className="text-2xl md:text-3xl font-bold mb-6 text-slate-900 dark:text-slate-50 text-center">
-            About Our Online Word Counter
-          </h2>
-          <div className="max-w-4xl mx-auto space-y-4">
-            <InfoDropdown
-              title="What is a Word Counter?"
-              content="A word counter is a simple online tool that counts the number of words and characters in a piece of text. It's essential for writers, students, marketers, and anyone who needs to meet specific length requirements for articles, essays, social media posts, or reports. Our tool also provides extra insights like sentence count, paragraph count, and estimated reading time."
-            />
-            <InfoDropdown
-              title="How is Reading Time Calculated?"
-              content="The estimated reading time is calculated based on the average reading speed of an adult, which is approximately 200 words per minute (WPM). The formula is simple: (Total Word Count / 200). This gives you a good estimate of how long it will take for someone to read your text."
-            />
-            <InfoDropdown
-              title="Why is Word Count Important?"
-              content="Word count is crucial for many reasons. For students, it ensures essays meet academic requirements. For bloggers and SEO specialists, it helps in creating content that is long enough to rank well on search engines like Google. For social media managers, it's about staying within character limits on platforms like Twitter. A good word counter helps you optimize your writing for any platform."
-            />
-            <InfoDropdown
-              title="Is This Word Counter Free and Private?"
-              content="Yes, this tool is completely free to use. All calculations are performed directly in your browser. We do not save, store, or share any of the text you enter. Your privacy is 100% guaranteed."
-            />
-          </div>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="space-y-6">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          <Stat accent label="Words" value={stats.words.toLocaleString()} />
+          <Stat label="Characters" value={stats.chars.toLocaleString()} sub={`${stats.charsNoSpaces.toLocaleString()} without spaces`} />
+          <Stat label="Sentences" value={stats.sentences.toLocaleString()} />
+          <Stat label="Paragraphs" value={stats.paragraphs.toLocaleString()} />
         </div>
+
+        <Panel
+          title="Your text"
+          actions={
+            <>
+              <button type="button" onClick={paste} className="btn-secondary btn-sm">
+                <ClipboardPaste className="h-4 w-4" /> Paste
+              </button>
+              <CopyButton text={text} size="sm" />
+              <button type="button" onClick={() => downloadText(text, "text.txt")} disabled={!text} className="btn-secondary btn-sm">
+                <Download className="h-4 w-4" /> .txt
+              </button>
+              <button type="button" onClick={() => setText("")} disabled={!text} className="btn-ghost btn-sm text-rose-600 dark:text-rose-400">
+                <Trash2 className="h-4 w-4" /> Clear
+              </button>
+            </>
+          }
+        >
+          <label htmlFor="wc-text" className="sr-only">Text to count</label>
+          <textarea
+            id="wc-text"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder="Start typing or paste your text here…"
+            className="input min-h-[340px] resize-y font-sans text-base leading-relaxed"
+            spellCheck
+          />
+          <p className="hint">Your text is saved automatically in this browser only.</p>
+        </Panel>
+      </div>
+
+      <div className="space-y-6">
+        <Panel title="Details">
+          <dl className="grid grid-cols-2 gap-3 text-sm">
+            {[
+              ["Reading time", fmtTime(stats.reading)],
+              ["Speaking time", fmtTime(stats.speaking)],
+              ["Unique words", stats.unique.toLocaleString()],
+              ["Lines", stats.lines.toLocaleString()],
+              ["Avg. word length", stats.avgWord ? `${stats.avgWord.toFixed(1)} chars` : "—"],
+              ["Longest word", stats.longest || "—"],
+            ].map(([k, v]) => (
+              <div key={k} className="card-muted p-3">
+                <dt className="text-xs text-slate-500 dark:text-slate-400">{k}</dt>
+                <dd className="mt-0.5 truncate font-semibold text-slate-900 dark:text-white" title={String(v)}>{v}</dd>
+              </div>
+            ))}
+          </dl>
+        </Panel>
+
+        <Panel title="Keyword density">
+          <Toggle checked={ignoreStop} onChange={setIgnoreStop} label="Ignore common words" description="Skips words like “the”, “and”, “is”." />
+          {stats.keywords.length ? (
+            <ul className="mt-3 space-y-2">
+              {stats.keywords.map(([w, n]) => {
+                const pct = stats.words ? (n / stats.words) * 100 : 0;
+                return (
+                  <li key={w}>
+                    <div className="flex justify-between text-sm">
+                      <span className="truncate font-medium text-slate-800 dark:text-slate-200">{w}</span>
+                      <span className="tabular-nums text-slate-500 dark:text-slate-400">{n} · {pct.toFixed(1)}%</span>
+                    </div>
+                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                      <div className="h-full rounded-full bg-brand-500" style={{ width: `${Math.min(100, pct * 5)}%` }} />
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">Keywords appear once you add some text.</p>
+          )}
+        </Panel>
+
+        <Panel title="Character limits">
+          <ul className="space-y-3">
+            {LIMITS.map((l) => {
+              const pct = Math.min(100, (stats.chars / l.max) * 100);
+              const over = stats.chars > l.max;
+              return (
+                <li key={l.label}>
+                  <div className="flex justify-between text-sm">
+                    <span className="text-slate-700 dark:text-slate-300">{l.label}</span>
+                    <span className={`tabular-nums font-medium ${over ? "text-rose-600 dark:text-rose-400" : "text-slate-500 dark:text-slate-400"}`}>
+                      {stats.chars}/{l.max}
+                    </span>
+                  </div>
+                  <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                    <div className={`h-full rounded-full ${over ? "bg-rose-500" : pct > 85 ? "bg-amber-500" : "bg-emerald-500"}`} style={{ width: `${pct}%` }} />
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </Panel>
       </div>
     </div>
   );
-};
-
-export default WordCounter;
+}

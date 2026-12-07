@@ -1,236 +1,148 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  Clock,
-  Calendar,
-  Copy,
-  Check,
-  RefreshCcw,
-  ArrowRightLeft,
-  Globe,
-  Monitor
-} from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useEffect, useMemo, useState } from "react";
+import { Clock } from "lucide-react";
+import { Alert, CopyButton, Panel, Segmented } from "@/app/components/ui/tool-ui";
 
-export default function EpochConverter() {
-  // Live Clock State
-  const [now, setNow] = useState(Math.floor(Date.now() / 1000));
+const pad = (n: number, l = 2) => String(n).padStart(l, "0");
+const toLocalInput = (d: Date) =>
+  `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
 
-  // Converter 1: Timestamp to Date
-  const [timestampInput, setTimestampInput] = useState(Math.floor(Date.now() / 1000).toString());
-  const [copySuccess, setCopySuccess] = useState<string | null>(null);
+function relative(ms: number) {
+  const diff = ms - Date.now();
+  const abs = Math.abs(diff);
+  const rtf = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+  const units: [number, Intl.RelativeTimeFormatUnit][] = [[31536e6, "year"], [2592e6, "month"], [6048e5, "week"], [864e5, "day"], [36e5, "hour"], [6e4, "minute"], [1e3, "second"]];
+  for (const [u, n] of units) if (abs >= u) return rtf.format(Math.round(diff / u), n);
+  return "now";
+}
 
-  // Converter 2: Date to Timestamp
-  const [dateInput, setDateInput] = useState(new Date().toISOString().slice(0, 16));
+function Row({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex items-center justify-between gap-3 py-2.5">
+      <dt className="shrink-0 text-sm text-slate-500 dark:text-slate-400">{k}</dt>
+      <dd className="flex min-w-0 items-center gap-1">
+        <span className="truncate font-mono text-sm font-medium text-slate-900 dark:text-white">{v}</span>
+        <CopyButton text={v} label="" size="sm" className="btn-ghost" />
+      </dd>
+    </div>
+  );
+}
 
-  // Update Live Clock
+export default function EpochTimestampConverter() {
+  const [now, setNow] = useState<number | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [ts, setTs] = useState("");
+  const [dt, setDt] = useState("");
+  const [zone, setZone] = useState<"local" | "utc">("local");
+
   useEffect(() => {
-    const timer = setInterval(() => setNow(Math.floor(Date.now() / 1000)), 1000);
-    return () => clearInterval(timer);
+    setNow(Date.now());
+    setTs(String(Math.floor(Date.now() / 1000)));
+    setDt(toLocalInput(new Date()));
   }, []);
+  useEffect(() => {
+    if (paused) return;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [paused]);
 
-  const handleCopy = (text: string, id: string) => {
-    navigator.clipboard.writeText(text);
-    setCopySuccess(id);
-    setTimeout(() => setCopySuccess(null), 2000);
-  };
+  const parsed = useMemo((): { error: string } | { d: Date; unit: string; ms: number } | null => {
+    const s = ts.trim();
+    if (!s) return null;
+    if (!/^-?\d+(\.\d+)?$/.test(s)) return { error: "Enter digits only, e.g. 1735689600" };
+    const n = Number(s);
+    const digits = s.replace(/^-/, "").split(".")[0].length;
+    let ms: number, unit: string;
+    if (digits <= 11) { ms = n * 1000; unit = "seconds"; }
+    else if (digits <= 14) { ms = n; unit = "milliseconds"; }
+    else if (digits <= 17) { ms = n / 1000; unit = "microseconds"; }
+    else { ms = n / 1e6; unit = "nanoseconds"; }
+    const d = new Date(ms);
+    if (isNaN(d.getTime())) return { error: "Timestamp is out of range." };
+    return { d, unit, ms };
+  }, [ts]);
 
-  // Conversion Logic: Timestamp to Human
-  const getParsedDate = (input: string) => {
-    try {
-      let val = parseInt(input);
-      if (isNaN(val)) return null;
+  const fromDate = useMemo(() => {
+    if (!dt) return null;
+    const [date, time = "00:00:00"] = dt.split("T");
+    const [y, m, d] = date.split("-").map(Number);
+    const [hh, mm, ss = 0] = time.split(":").map(Number);
+    const ms = zone === "utc" ? Date.UTC(y, m - 1, d, hh, mm, ss) : new Date(y, m - 1, d, hh, mm, ss).getTime();
+    return isNaN(ms) ? null : ms;
+  }, [dt, zone]);
 
-      // Auto-detect seconds vs milliseconds (Simple rule: > 10^11 is ms)
-      const isMs = val > 99999999999;
-      const date = new Date(isMs ? val : val * 1000);
-
-      if (isNaN(date.getTime())) return null;
-      return date;
-    } catch {
-      return null;
-    }
-  };
-
-  const parsedDate = getParsedDate(timestampInput);
-
-  // Conversion Logic: Human to Timestamp
-  const reverseTimestamp = Math.floor(new Date(dateInput).getTime() / 1000);
+  const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "";
 
   return (
-
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-    >
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        {/* Main Converter Area */}
-        <div className="lg:col-span-2 space-y-8">
-
-          {/* Live Clock Card */}
-          <div className="bg-blue-600 rounded-3xl p-8 text-white shadow-xl  relative overflow-hidden">
-            <div className="relative z-10">
-              <div className="flex items-center gap-2 opacity-80 mb-2">
-                <div className="w-2 h-2 bg-emerald-400 rounded-full animate-pulse" />
-                <span className="text-sm font-bold uppercase tracking-wider">Current Unix Epoch</span>
-              </div>
-              <div className="text-5xl md:text-6xl font-mono font-bold mb-4 tracking-tight tabular-nums">
-                {now}
-              </div>
-              <button
-                onClick={() => setTimestampInput(now.toString())}
-                className="bg-white/20 hover:bg-white/30 transition-colors px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2"
-              >
-                <RefreshCcw size={16} /> Insert into converter
-              </button>
-            </div>
-            <Clock className="absolute right-[-20px] bottom-[-20px] w-64 h-64 text-white/10 rotate-12" />
+    <div className="space-y-6">
+      <div className="rounded-2xl bg-gradient-to-br from-brand-600 to-violet-600 p-6 text-white shadow-xl shadow-brand-600/20">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <p className="flex items-center gap-2 text-sm font-medium text-brand-100"><Clock className="h-4 w-4" /> Current Unix epoch time</p>
+            <p className="mt-1 font-mono text-4xl font-bold tabular-nums sm:text-5xl">{now ? Math.floor(now / 1000) : "—"}</p>
+            <p className="mt-1 font-mono text-sm text-brand-100">{now ?? "—"} ms</p>
           </div>
-
-          {/* Section 1: Timestamp to Human Date */}
-          <div className="rounded-3xl p-6 md:p-8 shadow-sm border border-slate-200 ">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-amber-100 dark:bg-amber-900/30 text-amber-600 rounded-lg">
-                <ArrowRightLeft size={24} />
-              </div>
-              <h2 className="text-xl font-bold">Epoch to Human Date</h2>
-            </div>
-
-            <div className="space-y-6">
-              <div>
-                <label className="block text-sm font-bold mb-2">Unix Timestamp</label>
-                <div className="relative">
-                  <input
-                    type="text"
-                    value={timestampInput}
-                    onChange={(e) => setTimestampInput(e.target.value)}
-                    className="w-full border-2 border-slate-200 rounded-2xl px-6 py-4 text-2xl font-mono focus:border-blue-500 focus:ring-0 outline-none transition-all"
-                    placeholder="Enter timestamp (e.g. 1707221460)"
-                  />
-                  <span className="absolute right-4 top-1/2 -translate-y-1/2 text-xs font-bold text-slate-400 bg-white dark:bg-slate-900 px-2 py-1 rounded border">
-                    {timestampInput.length > 11 ? "Milliseconds" : "Seconds"}
-                  </span>
-                </div>
-              </div>
-
-              {parsedDate ? (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  {/* UTC Result */}
-                  <div className="p-5 rounded-2xl border border-slate-200 relative group">
-                    <div className="flex items-center gap-2 text-slate-500 mb-2 text-xs font-bold uppercase">
-                      <Globe size={14} /> UTC Time
-                    </div>
-                    <div className="text-lg font-semibold truncate">{parsedDate.toUTCString()}</div>
-                    <button
-                      onClick={() => handleCopy(parsedDate.toUTCString(), 'utc')}
-                      className="absolute top-4 right-4 p-2 opacity-0 group-hover:opacity-100 transition-opacity bg-white dark:bg-slate-700 rounded-md shadow-sm"
-                    >
-                      {copySuccess === 'utc' ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                    </button>
-                  </div>
-
-                  {/* Local Result */}
-                  <div className="p-5 rounded-2xl border border-slate-200 relative group">
-                    <div className="flex items-center gap-2 text-slate-500 mb-2 text-xs font-bold uppercase">
-                      <Monitor size={14} /> Your Timezone
-                    </div>
-                    <div className="text-lg font-semibold truncate">{parsedDate.toString().split(' (')[0]}</div>
-                    <button
-                      onClick={() => handleCopy(parsedDate.toString(), 'local')}
-                      className="absolute top-4 right-4 p-2 opacity-0 group-hover:opacity-100 transition-opacity bg-white dark:bg-slate-700 rounded-md shadow-sm"
-                    >
-                      {copySuccess === 'local' ? <Check size={14} className="text-emerald-500" /> : <Copy size={14} />}
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <div className="p-6 text-rose-600 rounded-2xl border border-rose-100 dark:border-rose-900/30 text-center font-medium">
-                  Invalid Unix Timestamp. Please enter a valid numeric value.
-                </div>
-              )}
-            </div>
+          <div className="flex gap-2">
+            <button type="button" onClick={() => setPaused((p) => !p)} className="btn border border-white/30 text-white hover:bg-white/10">{paused ? "Resume" : "Pause"}</button>
+            <CopyButton text={now ? String(Math.floor(now / 1000)) : ""} className="btn bg-white text-brand-700 hover:bg-brand-50" />
           </div>
+        </div>
+      </div>
 
-          {/* Section 2: Human Date to Epoch */}
-          <div className="rounded-3xl p-6 md:p-8 shadow-sm border border-slate-200">
-            <div className="flex items-center gap-3 mb-6">
-              <div className="p-2 bg-indigo-100 dark:bg-indigo-900/30 text-indigo-600 rounded-lg">
-                <Calendar size={24} />
-              </div>
-              <h2 className="text-xl font-bold">Human Date to Epoch</h2>
-            </div>
-
-            <div className="flex flex-col md:flex-row gap-4 items-end">
-              <div className="flex-1 w-full">
-                <label className="block text-sm font-bold mb-2">Local Date & Time</label>
-                <input
-                  type="datetime-local"
-                  value={dateInput}
-                  onChange={(e) => setDateInput(e.target.value)}
-                  className="w-full  border-2 border-slate-100 rounded-2xl px-6 py-4 text-xl font-mono outline-none focus:border-indigo-500 transition-all"
-                />
-              </div>
-              <div className="flex-1 w-full relative group">
-                <label className="block text-sm font-bold mb-2">Resulting Timestamp</label>
-                <div className="text-indigo-700 dark:text-indigo-300 rounded-2xl px-6 py-4 text-2xl font-mono font-bold flex justify-between items-center border border-indigo-100 dark:border-indigo-900/30">
-                  <span>{reverseTimestamp}</span>
-                  <button
-                    onClick={() => handleCopy(reverseTimestamp.toString(), 'rev')}
-                    className="p-2 bg-white dark:bg-slate-800 rounded-lg shadow-sm hover:scale-110 transition-transform"
-                  >
-                    {copySuccess === 'rev' ? <Check size={18} className="text-emerald-500" /> : <Copy size={18} />}
-                  </button>
-                </div>
-              </div>
-            </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel title="Timestamp → date">
+          <label htmlFor="ts" className="label">Unix timestamp</label>
+          <div className="flex gap-2">
+            <input id="ts" value={ts} onChange={(e) => setTs(e.target.value)} inputMode="numeric" className="input font-mono text-base" placeholder="1735689600" />
+            <button type="button" onClick={() => setTs(String(Math.floor(Date.now() / 1000)))} className="btn-secondary">Now</button>
           </div>
-        {/* Sidebar */}
-        <aside className="space-y-6">
-          <div className="rounded-3xl p-6 border border-slate-200">
-            <h3 className="font-bold mb-4 flex items-center gap-2">
-              <Clock size={18} className="text-blue-500" /> Quick Reference
-            </h3>
-            <div className="space-y-3">
+          {parsed && "error" in parsed && <div className="mt-4"><Alert kind="error">{parsed.error}</Alert></div>}
+          {parsed && "d" in parsed && (
+            <>
+              <p className="hint">Detected as <strong>{parsed.unit}</strong> · {relative(parsed.ms)}</p>
+              <dl className="mt-3 divide-y divide-slate-100 dark:divide-slate-800">
+                <Row k={`Local (${tz})`} v={parsed.d.toLocaleString(undefined, { dateStyle: "full", timeStyle: "long" })} />
+                <Row k="UTC" v={parsed.d.toUTCString()} />
+                <Row k="ISO 8601" v={parsed.d.toISOString()} />
+                <Row k="Seconds" v={String(Math.floor(parsed.ms / 1000))} />
+                <Row k="Milliseconds" v={String(Math.floor(parsed.ms))} />
+                <Row k="Day of year" v={String(Math.floor((parsed.d.getTime() - new Date(parsed.d.getFullYear(), 0, 0).getTime()) / 864e5))} />
+              </dl>
+            </>
+          )}
+        </Panel>
+
+        <Panel title="Date → timestamp" actions={<Segmented ariaLabel="Time zone" value={zone} onChange={setZone} options={[{ value: "local", label: "Local" }, { value: "utc", label: "UTC" }]} />}>
+          <label htmlFor="dt" className="label">Date and time ({zone === "utc" ? "UTC" : tz})</label>
+          <div className="flex gap-2">
+            <input id="dt" type="datetime-local" step={1} value={dt} onChange={(e) => setDt(e.target.value)} className="input text-base" />
+            <button type="button" onClick={() => setDt(toLocalInput(new Date()))} className="btn-secondary">Now</button>
+          </div>
+          {fromDate !== null && (
+            <dl className="mt-4 divide-y divide-slate-100 dark:divide-slate-800">
+              <Row k="Seconds" v={String(Math.floor(fromDate / 1000))} />
+              <Row k="Milliseconds" v={String(fromDate)} />
+              <Row k="ISO 8601" v={new Date(fromDate).toISOString()} />
+              <Row k="Relative" v={relative(fromDate)} />
+            </dl>
+          )}
+          <div className="mt-5">
+            <p className="label">Quick reference</p>
+            <div className="flex flex-wrap gap-2">
               {[
-                { label: "1 Minute", val: "60 s" },
-                { label: "1 Hour", val: "3,600 s" },
-                { label: "1 Day", val: "86,400 s" },
-                { label: "1 Week", val: "604,800 s" },
-                { label: "1 Month (30d)", val: "2,592,000 s" },
-                { label: "1 Year (365d)", val: "31,536,000 s" },
-              ].map((item, i) => (
-                <div key={i} className="flex justify-between text-sm py-2 border-b border-slate-50 dark:border-slate-800 last:border-0">
-                  <span className="text-slate-500">{item.label}</span>
-                  <span className="font-mono font-bold">{item.val}</span>
-                </div>
+                ["Start of today", () => { const d = new Date(); d.setHours(0, 0, 0, 0); return d; }],
+                ["Start of year", () => new Date(new Date().getFullYear(), 0, 1)],
+                ["+1 hour", () => new Date(Date.now() + 36e5)],
+                ["+1 day", () => new Date(Date.now() + 864e5)],
+                ["+30 days", () => new Date(Date.now() + 30 * 864e5)],
+              ].map(([l, f]) => (
+                <button key={l as string} type="button" className="chip" onClick={() => { setZone("local"); setDt(toLocalInput((f as () => Date)())); }}>{l as string}</button>
               ))}
             </div>
           </div>
-        </aside>
-          {/* SEO / Info Area */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            <InfoDropdown
-              title="What is Unix Epoch time?"
-              content="The Unix epoch (or Unix time or POSIX time or Unix timestamp) is the number of seconds that have elapsed since January 1, 1970 (midnight UTC/GMT), not counting leap seconds."
-            />
-            <InfoDropdown
-              title="Seconds vs Milliseconds"
-              content="Standard Unix timestamps use 10 digits (seconds). JavaScript and many modern APIs use 13 digits (milliseconds). This tool automatically detects which one you are using."
-            />
-          </div>
-        </div>
-
-
+        </Panel>
       </div>
-      {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
-      </div>
-    </motion.div>
-
+    </div>
   );
 }

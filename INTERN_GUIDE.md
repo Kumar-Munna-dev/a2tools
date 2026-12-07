@@ -1,146 +1,91 @@
-# A2Tools - Developer & Intern Onboarding Guide
+# A2Tool – Developer & Intern Guide
 
-Welcome to the **A2Tools** project! This document is designed specifically to help new developers and interns understand how this project is built, how the architecture works, and how to easily add or modify tools.
+A2Tool is a set of 44 free browser tools built with **Next.js 16 (App Router, Turbopack)**, **React 19**, **TypeScript** and **Tailwind CSS v4**. Every tool runs client-side, so there is no backend and nothing is uploaded. Every page is generated statically at build time.
 
----
-
-## 1. Project Overview
-
-A2Tools is a fast, responsive, and SEO-friendly toolkit application built with **Next.js 14+ (App Router)**, **React**, **TypeScript**, and **Tailwind CSS**.
-
-The site is divided into categories:
-- **Calculator Tools**
-- **Image Tools**
-- **Text Tools**
-- **Utility Tools**
-
-Everything runs completely **client-side** in the user's browser, meaning we don't need a backend database to process images or run calculations. This makes the app incredibly fast and completely private for the users!
-
----
-
-## 2. Architecture & File Structure
-
-Here is how the project is organized:
-
-```
-a2tools/
-├── app/
-│   ├── components/       # Reusable UI parts (e.g., ToolLayout, SeoMeta, ImageDropzone)
-│   ├── data/             # Contains `toolsData.tsx` (the central registry for all tools)
-│   ├── tools/            # The actual tools! Divided by category.
-│   │   ├── calculatorTools/
-│   │   ├── imageTools/
-│   │   ├── textTools/
-│   │   └── utilityTools/
-│   ├── page.tsx          # The homepage
-│   └── layout.tsx        # The main site wrapper (Nav, Footer, etc.)
-├── public/               # Static assets (images, icons, etc.)
-└── package.json          # Project dependencies (npm install)
+```bash
+npm install
+npm run dev        # http://localhost:3000
+npx next build     # production build (must pass before merging)
+npx tsc --noEmit   # type check
 ```
 
 ---
 
-## 3. Core Concepts You Must Know
+## 1. Project structure
 
-### A. The `<ToolLayout />` Component
-Every single tool you create MUST be wrapped in the `<ToolLayout>` component. 
-This wrapper automatically provides:
-- The breadcrumb navigation at the top (Home > Tools > Image Tools > Your Tool)
-- The Title and Description of the tool
-- The "Related Tools" sidebar on the right side of the screen
-- The layout structure (responsive grid)
+```
+app/
+├── data/tools.ts            ← THE registry: site info, categories and every tool's SEO content
+├── utils/seo.ts             ← metadata + JSON-LD helpers (pageMetadata, toolMetadata, toolLd …)
+├── components/
+│   ├── ToolShell.tsx        ← wraps every tool page: H1, breadcrumbs, how-to, features, FAQ, related tools, JSON-LD
+│   ├── CategoryPage.tsx     ← category landing pages
+│   ├── StaticPage.tsx       ← about / contact / privacy / terms layout
+│   ├── ToolCard.tsx, ToolExplorer.tsx, Header.tsx, Footer.tsx, ThemeToggle.tsx, Logo.tsx, JsonLd.tsx
+│   └── ui/tool-ui.tsx       ← shared UI kit: Panel, FileDrop, Segmented, Slider, Toggle, Stat, Alert,
+│                              CopyButton, useLocalStorage, downloadBlob, formatBytes …
+├── tools/
+│   ├── calculatorTools/     (shared.tsx = currencies, number inputs)
+│   ├── imageTools/          (shared.tsx = useImage, ImageDrop, ImageBar, ExportPanel, Stage)
+│   ├── textTools/
+│   └── utilityTools/
+├── sitemap.ts, robots.ts, manifest.ts   ← generated from the registry
+├── globals.css              ← design tokens + component classes (card, btn-*, input, chip, stat …)
+└── layout.tsx               ← site metadata, theme provider, header/footer
+public/                      ← og-image.png, logo.png, icons
+```
 
-### B. The `<SeoMeta />` Component
-Every tool needs its own Next.js Page metadata. Instead of rewriting complex SEO tags manually, we use `SeoMeta` in the `page.tsx` of each tool to automatically generate Meta Tags, OpenGraph (Facebook/Twitter cards), and rich Schema markup for Google search.
+## 2. How a tool page works
 
----
-
-## 4. How to Create a New Tool (Step-by-Step)
-
-Let's say you want to create a new tool called "Meme Generator" under Image Tools.
-
-### Step 1: Create the Folder
-Create a folder named `meme-generator` inside `app/tools/imageTools/`.
-
-### Step 2: Create the Tool Component (`MemeGenerator.tsx`)
-Create the React component that actually does the work. Always start with `"use client";` because tools require browser interactivity.
+Each tool folder has two files:
 
 ```tsx
-"use client";
-import React, { useState } from "react";
-import ToolLayout from "@/app/components/ToolLayout";
+// app/tools/utilityTools/my-tool/page.tsx  (server component, no UI of its own)
+import ToolShell from "@/app/components/ToolShell";
+import { getTool } from "@/app/data/tools";
+import { toolMetadata } from "@/app/utils/seo";
+import Tool from "./MyTool";
 
-export default function MemeGenerator() {
-  return (
-    <ToolLayout
-      title="Meme Generator"
-      description="Create funny memes instantly."
-      toolType="ImageTool"
-      categoryPath="/tools/imageTools"
-      categoryName="Image Tools"
-    >
-      {/* YOUR TOOL UI GOES HERE */}
-      <div className="p-10 text-center">
-         <h1>My Awesome Tool UI</h1>
-      </div>
-    </ToolLayout>
-  );
-}
-```
-
-### Step 3: Create the Page Wrapper (`page.tsx`)
-Next.js App Router requires a `page.tsx` file to route the URL. This file handles SEO and renders your component.
-
-```tsx
-import type { Metadata } from "next";
-import MemeGenerator from "./MemeGenerator";
-import SeoMeta from "@/app/components/SeoMeta";
-
-// Next.js static metadata
-export const metadata: Metadata = {
-  title: "Meme Generator - Free Tool | A2Tool",
-  description: "Create funny memes instantly online.",
-  // ... add OpenGraph & keywords here
-};
-
+const tool = getTool("utility", "my-tool");
+export const metadata = toolMetadata(tool);
 export default function Page() {
-  return (
-    <>
-      <SeoMeta
-        title="Meme Generator"
-        description="Create funny memes instantly online."
-        url="https://a2tool.com/tools/imageTools/meme-generator/"
-        toolType="WebApplication"
-      />
-      <MemeGenerator />
-    </>
-  );
+  return <ToolShell tool={tool}><Tool /></ToolShell>;
 }
 ```
 
-### Step 4: Register the Tool in `toolsData.tsx`
-For your tool to show up in the sidebar and homepage, you must add it to the global list.
-Open `app/data/toolsData.tsx` and find the `imageTools` array:
-
 ```tsx
-export const imageTools: Tool[] = [
-  // ... other tools ...
-  {
-    title: "Meme Generator",
-    description: "Create funny memes instantly.",
-    icon: <ImageIcon className="w-5 h-5" />, // Import an icon from lucide-react
-    href: "/tools/imageTools/meme-generator",
-  },
-];
+// app/tools/utilityTools/my-tool/MyTool.tsx  ("use client" – only the interactive UI)
 ```
 
----
+**Rules for tool components**
+- **No `<h1>`.** ToolShell renders the only H1. Use `Panel title="…"` for section headings.
+- Use the shared UI kit and CSS classes (`card`, `btn-primary`, `input`, `chip` …) so light/dark mode and spacing stay consistent.
+- Every colour needs a `dark:` variant.
+- Use responsive layouts: stack on mobile, two columns from `lg:` up. Give grid children `min-w-0` so long content can't overflow on phones.
+- Process files locally. If a tool must call an outside service, say so in the UI and in the privacy policy.
 
-## 5. Standard Practices for Interns
+## 3. Adding a new tool
 
-1. **Icons:** We use `lucide-react` for all icons. You can find them at [lucide.dev](https://lucide.dev/).
-2. **Styling:** Use **Tailwind CSS**. Never write custom CSS files unless strictly necessary.
-3. **No Backend APIs:** All calculations and file manipulations (like images/PDFs) must be done in the browser using JavaScript/Canvas/Blobs to protect user privacy.
-4. **Testing:** Run `npm run dev` to start the local server and verify your tool works. Always ensure there are no red squiggly TypeScript errors before pushing code.
+1. Add an entry to `TOOLS` in `app/data/tools.ts`: slug, category, name, title (≤ 60 characters), description (120–160 characters), short, keywords, icon (lucide), howTo, features, faqs. Set `popular: true` to feature it on the home page.
+2. Create `app/tools/<category>Tools/<slug>/page.tsx` (copy the pattern above) and the client component.
+3. That's it: the sitemap, header search, footer, category page, home page, related tools and structured data all pick it up from the registry.
 
-Welcome to the team! If you follow these guidelines, the codebase will remain clean, fast, and easy to maintain.
+## 4. SEO checklist (already handled for registry tools)
+
+- Unique title + meta description, canonical URL with trailing slash (`trailingSlash: true`).
+- Internal links always end with `/` (`toolPath()` and the category `path` already do), so there are no redirects.
+- JSON-LD: WebApplication, BreadcrumbList, HowTo and FAQPage on tool pages; Organization, WebSite and ItemList on the home page.
+- Open Graph / Twitter image: `public/og-image.png` (1200×630).
+- One H1 per page, semantic sections, `alt` on images, labelled inputs.
+
+## 5. Theme
+
+`next-themes` adds the `dark` class to `<html>`. Tailwind v4 is wired to it in `globals.css` with
+`@custom-variant dark (&:where(.dark, .dark *));`. The toggle offers Light, Dark and System.
+
+## 6. Gotchas
+
+- Tailwind v4: `@apply` can only reuse classes declared with `@utility` (see `card`, `input`, `btn` in globals.css).
+- lucide-react 0.552 has no `Wand2`, `FileType2` or `FileCode2`; use `WandSparkles`, `FileType` and `FileCode`.
+- Browser-only APIs (`window`, `localStorage`, canvas) belong inside effects or event handlers; use `useLocalStorage` for persisted settings.
+- If the build fails with odd `.next/types` errors, stop the dev server and delete `.next`.

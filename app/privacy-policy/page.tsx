@@ -1,103 +1,66 @@
-import { ArrowRight, CheckCircle, Cookie, Eye, FileLock, Mail, Shield } from "lucide-react";
+import Link from "next/link";
+import StaticPage from "@/app/components/StaticPage";
+import { SITE } from "@/app/data/tools";
+import { pageMetadata } from "@/app/utils/seo";
 
-export const metadata = {
-  title: "Privacy Policy | A2Tool",
-  description:
-    "A2Tool privacy policy explains how browser-based file processing works and how local settings are protected.",
-};
-
-export const dynamic = "force-static";
+export const metadata = pageMetadata({
+  title: "Privacy Policy",
+  description: "How A2Tool handles your data: files are processed in your browser and never uploaded, settings stay on your device, and few tools use outside services.",
+  path: "/privacy-policy",
+});
 
 export default function PrivacyPage() {
   return (
-    <main className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen">
-      <section className="container mx-auto px-6 py-16 max-w-5xl">
-        <div className="space-y-6">
-          <p className="text-sm uppercase tracking-[0.3em] text-slate-500 dark:text-slate-400">
-            Privacy Policy
-          </p>
-          <h1 className="text-4xl font-bold">We respect your privacy.</h1>
-          <p className="max-w-3xl text-lg leading-8 text-slate-700 dark:text-slate-300">
-            A2Tool runs in the browser and does not upload or store files. This page explains how we handle local settings, analytics, and external links.
-          </p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Last updated: November 5, 2025</p>
-        </div>
+    <StaticPage
+      eyebrow="Legal"
+      crumb="Privacy Policy"
+      path="/privacy-policy"
+      title="Privacy Policy"
+      updated="December 7, 2026"
+      intro={<p>Short version: your files and text stay on your device. We don&apos;t ask you to sign up, and we don&apos;t sell data.</p>}
+    >
+      <article className="prose-content card mx-auto max-w-3xl p-6 sm:p-10">
+        <h2>1. Files and text you use in our tools</h2>
+        <p>
+          Almost every {SITE.name} tool works entirely in your web browser. Images you compress, documents you convert, passwords you generate and text you
+          format are processed on your own device and are <strong>not uploaded</strong> to our servers.
+        </p>
 
-        <div className="mt-14 space-y-8">
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Shield className="h-6 w-6 text-teal-600" />
-              <h2 className="text-2xl font-semibold">Browser-only processing</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              Your files stay in your browser. A2Tool performs conversions, compression, and edits locally, so we never collect or store file content.
-            </p>
-          </section>
+        <h2>2. Tools that contact other services</h2>
+        <p>A few tools need the internet to work. When you use them, only the data they need is sent:</p>
+        <ul>
+          <li><strong>Currency Converter</strong> downloads exchange rates from open.er-api.com. No personal data is sent.</li>
+          <li><strong>URL Shortener</strong> sends the link you choose to shorten to TinyURL, which creates the short link. Don&apos;t shorten private links.</li>
+          <li><strong>Phone Number Lookup</strong> and <strong>Image Metadata Viewer</strong> can show a map from OpenStreetMap; the map tiles for that area are loaded from OpenStreetMap.</li>
+          <li><strong>Speech to Text</strong> uses your browser&apos;s speech recognition, which in some browsers (such as Chrome) is processed by the browser vendor.</li>
+        </ul>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <FileLock className="h-6 w-6 text-blue-600" />
-              <h2 className="text-2xl font-semibold">What we keep</h2>
-            </div>
-            <ul className="space-y-3 text-slate-700 dark:text-slate-300">
-              <li className="flex items-start gap-3">
-                <CheckCircle className="mt-1 h-5 w-5 text-green-500" />
-                Theme preference and tool settings are stored locally in your browser.
-              </li>
-              <li className="flex items-start gap-3">
-                <CheckCircle className="mt-1 h-5 w-5 text-green-500" />
-                Anonymous usage data may help improve the product.
-              </li>
-              <li className="flex items-start gap-3">
-                <CheckCircle className="mt-1 h-5 w-5 text-green-500" />
-                No personal or file content is collected without your consent.
-              </li>
-            </ul>
-          </section>
+        <h2>3. Information stored on your device</h2>
+        <p>
+          We use your browser&apos;s local storage for things like your light/dark theme, notes in the Online Notepad, favourite currencies and tool
+          history. This stays on your device; you can delete it anytime by clearing your browser&apos;s site data.
+        </p>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Cookie className="h-6 w-6 text-orange-600" />
-              <h2 className="text-2xl font-semibold">Local storage only</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              A2Tool uses only essential browser storage for theme choices and preferences. There are no tracking cookies or profiling scripts.
-            </p>
-          </section>
+        <h2>4. Cookies and analytics</h2>
+        <p>
+          We don&apos;t use advertising or tracking cookies. We may use privacy-friendly, aggregated analytics (for example, which tools are popular and how
+          fast pages load) that do not identify you.
+        </p>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Eye className="h-6 w-6 text-indigo-600" />
-              <h2 className="text-2xl font-semibold">Anonymous analytics</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              We may collect anonymous site usage data like tool popularity and load times. This data helps improve A2Tool without identifying users.
-            </p>
-          </section>
+        <h2>5. Server logs</h2>
+        <p>Like any website, our hosting provider may keep standard technical logs (IP address, browser type, pages requested) for security and reliability. These are kept for a limited time and are not used to build profiles.</p>
 
-          <section className="rounded-3xl border border-slate-200 bg-slate-50 p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Mail className="h-6 w-6 text-cyan-600" />
-              <h2 className="text-2xl font-semibold">Need help?</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              Email us at{' '}
-              <a href="mailto:privacy@a2tool.com" className="font-medium text-cyan-600 hover:underline dark:text-cyan-400">
-                privacy@a2tool.com
-              </a>
-            </p>
-          </section>
-        </div>
+        <h2>6. Children</h2>
+        <p>{SITE.name} is a general-audience site and does not knowingly collect personal information from children.</p>
 
-        <div className="mt-16 text-center">
-          <a
-            href="/"
-            className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-6 py-3 text-white transition hover:bg-slate-800"
-          >
-            Back to A2Tool <ArrowRight className="w-4 h-4" />
-          </a>
-        </div>
-      </section>
-    </main>
+        <h2>7. Changes to this policy</h2>
+        <p>If we change how we handle data, we&apos;ll update this page and the date above.</p>
+
+        <h2>8. Contact</h2>
+        <p>
+          Questions about privacy? Email <a href={`mailto:${SITE.email}`}>{SITE.email}</a> or use our <Link href="/contact/">contact page</Link>.
+        </p>
+      </article>
+    </StaticPage>
   );
 }

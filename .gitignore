@@ -42,3 +42,6 @@ coverage/
 # misc
 *.tgz
 *.log
+
+# typescript build cache
+*.tsbuildinfo

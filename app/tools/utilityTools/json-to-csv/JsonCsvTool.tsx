@@ -1,336 +1,187 @@
 "use client";
 
-import React, { useRef, useState } from "react";
-import { motion } from "framer-motion";
-import {
-  ArrowLeftRight,
-  Download,
-  Upload,
-  Copy,
-  RefreshCcw,
-  Zap,
-} from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useMemo, useState } from "react";
+import { Download, Upload, Trash2, ArrowRightLeft } from "lucide-react";
+import { Alert, CopyButton, Panel, Segmented, Toggle, downloadText } from "@/app/components/ui/tool-ui";
 
-function escapeCsvField(value: any, delimiter = ",") {
-  if (value === null || value === undefined) return "";
-  const str = String(value);
-  const mustQuote =
-    str.includes(delimiter) || str.includes('"') || str.includes("\n");
-  const escaped = str.replace(/"/g, '""');
-  return mustQuote ? `"${escaped}"` : escaped;
+type Delim = "," | ";" | "\t" | "|";
+const SAMPLE_JSON = `[
+  {"id": 1, "name": "Asha", "city": "Pune", "skills": ["design", "ui"], "address": {"pin": "411001"}},
+  {"id": 2, "name": "Rahul", "city": "Delhi", "skills": ["react"], "address": {"pin": "110001"}}
+]`;
+const SAMPLE_CSV = `id,name,city,score\n1,Asha,Pune,92\n2,Rahul,Delhi,88\n3,"Mehta, K.",Mumbai,79`;
+
+function flatten(obj: unknown, prefix = "", out: Record<string, unknown> = {}) {
+  if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+    for (const [k, v] of Object.entries(obj)) flatten(v, prefix ? `${prefix}.${k}` : k, out);
+  } else if (Array.isArray(obj)) {
+    out[prefix] = obj.every((x) => x === null || typeof x !== "object") ? obj.join("; ") : JSON.stringify(obj);
+  } else out[prefix] = obj;
+  return out;
 }
 
-function jsonToCsv(data: any[], delimiter = ",", includeHeaders = true) {
-  if (!Array.isArray(data))
-    throw new Error("JSON must be an array of objects.");
-  const keys = Array.from(
-    new Set(data.flatMap((obj) => Object.keys(obj ?? {})))
-  );
-  const rows = [];
-  if (includeHeaders) rows.push(keys.join(delimiter));
-  for (const item of data) {
-    const row = keys.map((key) => escapeCsvField(item[key], delimiter));
-    rows.push(row.join(delimiter));
+function toCsv(data: unknown, d: Delim, flat: boolean, header: boolean) {
+  const arr = Array.isArray(data) ? data : [data];
+  const rows = arr.map((r) => (flat ? flatten(r) : (r as Record<string, unknown>)));
+  const cols = [...new Set(rows.flatMap((r) => Object.keys(r ?? {})))];
+  const cell = (v: unknown) => {
+    if (v === null || v === undefined) return "";
+    const s = typeof v === "object" ? JSON.stringify(v) : String(v);
+    return /["\n\r]|^\s|\s$/.test(s) || s.includes(d) ? `"${s.replace(/"/g, '""')}"` : s;
+  };
+  const lines = rows.map((r) => cols.map((c) => cell(r?.[c])).join(d));
+  return { csv: (header ? [cols.map(cell).join(d), ...lines] : lines).join("\n"), cols, rows: rows.map((r) => cols.map((c) => r?.[c])) };
+}
+
+function parseCsv(text: string, d: Delim) {
+  const rows: string[][] = [];
+  let row: string[] = [];
+  let cur = "";
+  let q = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (q) {
+      if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') q = false;
+      else cur += ch;
+    } else if (ch === '"') q = true;
+    else if (ch === d) { row.push(cur); cur = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      row.push(cur); rows.push(row); row = []; cur = "";
+    } else cur += ch;
   }
-  return rows.join("\n");
+  if (cur || row.length) { row.push(cur); rows.push(row); }
+  return rows.filter((r) => r.some((c) => c !== ""));
 }
 
-function parseCsv(csv: string, delimiter = ",") {
-  const lines = csv.trim().split(/\r?\n/);
-  return lines.map((line) =>
-    line
-      .split(delimiter)
-      .map((value) => value.replace(/^"|"$/g, "").replace(/""/g, '"'))
-  );
-}
+const typed = (s: string) => (s === "" ? null : s === "true" ? true : s === "false" ? false : /^-?\d+(\.\d+)?$/.test(s) && !/^0\d/.test(s) ? Number(s) : s);
 
-function csvToJson(csv: string, delimiter = ",", hasHeaders = true) {
-  const rows = parseCsv(csv, delimiter);
-  if (!rows.length) return [];
-  const headers = hasHeaders
-    ? rows.shift()!
-    : rows[0].map((_, i) => `col${i + 1}`);
-  return rows.map((r) => {
-    const obj: any = {};
-    headers.forEach((h, i) => (obj[h] = r[i]));
-    return obj;
-  });
-}
-
-async function copyText(text: string) {
-  try {
-    if (navigator.clipboard && window.isSecureContext) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } else {
-      const el = document.createElement("textarea");
-      el.value = text;
-      document.body.appendChild(el);
-      el.select();
-      document.execCommand("copy");
-      document.body.removeChild(el);
-      return true;
-    }
-  } catch {
-    return false;
-  }
+function guessDelim(t: string): Delim {
+  const line = t.split("\n")[0] ?? "";
+  const counts = ([",", ";", "\t", "|"] as Delim[]).map((d) => [d, line.split(d).length] as const);
+  return counts.sort((a, b) => b[1] - a[1])[0][0];
 }
 
 export default function JsonCsvTool() {
+  const [mode, setMode] = useState<"json2csv" | "csv2json">("json2csv");
   const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
-  const [mode, setMode] = useState<"json-to-csv" | "csv-to-json">("json-to-csv");
-  const [delimiter, setDelimiter] = useState(",");
-  const [includeHeaders, setIncludeHeaders] = useState(true);
-  const [hasHeaders, setHasHeaders] = useState(true);
-  const [copied, setCopied] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fileRef = useRef<HTMLInputElement>(null);
+  const [delim, setDelim] = useState<Delim>(",");
+  const [flat, setFlat] = useState(true);
+  const [header, setHeader] = useState(true);
+  const [typesOn, setTypesOn] = useState(true);
 
-  const sampleJson = `[
-  {"name":"Munna","age":30,"city":"Patna"},
-  {"name":"Anita","age":28,"city":"Delhi"},
-  {"name":"Ravi","age":35,"city":"Mumbai"}
-]`;
-
-  const sampleCsv = `name,age,city
-Munna,30,Patna
-Anita,28,Delhi
-Ravi,35,Mumbai`;
-
-  const handleConvert = () => {
-    setError(null);
+  const result = useMemo(() => {
+    if (!input.trim()) return null;
     try {
-      if (mode === "json-to-csv") {
-        const parsed = JSON.parse(input);
-        const csv = jsonToCsv(parsed, delimiter, includeHeaders);
-        setOutput(csv);
-      } else {
-        const json = csvToJson(input, delimiter, hasHeaders);
-        setOutput(JSON.stringify(json, null, 2));
+      if (mode === "json2csv") {
+        const r = toCsv(JSON.parse(input), delim, flat, header);
+        return { out: r.csv, cols: r.cols, rows: r.rows };
       }
-    } catch (err: any) {
-      setError(err.message || "Invalid input");
-      setOutput("");
+      const rows = parseCsv(input, delim);
+      const cols = header ? rows[0] : rows[0].map((_, i) => `column${i + 1}`);
+      const body = header ? rows.slice(1) : rows;
+      const json = body.map((r) => Object.fromEntries(cols.map((c, i) => [c, typesOn ? typed(r[i] ?? "") : r[i] ?? ""])));
+      return { out: JSON.stringify(json, null, 2), cols, rows: body };
+    } catch (e) {
+      return { error: mode === "json2csv" ? `Invalid JSON: ${(e as Error).message}` : "Could not parse CSV." };
     }
+  }, [input, mode, delim, flat, header, typesOn]);
+
+  const swap = () => {
+    if (result && "out" in result && result.out) setInput(result.out);
+    setMode((m) => (m === "json2csv" ? "csv2json" : "json2csv"));
   };
 
-  const handleCopy = async () => {
-    const text = output || input;
-    if (!text) return;
-    const ok = await copyText(text);
-    if (ok) {
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1500);
-    } else alert("Copy not supported on this device.");
+  const onUpload = async (f?: File) => {
+    if (!f) return;
+    const t = await f.text();
+    if (/\.(csv|tsv|txt)$/i.test(f.name)) {
+      setMode("csv2json");
+      setDelim(f.name.endsWith(".tsv") ? "\t" : guessDelim(t));
+    } else setMode("json2csv");
+    setInput(t);
   };
 
-  const handleDownload = () => {
-    const blob = new Blob([output || input], {
-      type: "text/plain;charset=utf-8",
-    });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = mode === "json-to-csv" ? "converted.csv" : "converted.json";
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setInput(String(ev.target?.result || ""));
-      setOutput("");
-    };
-    reader.readAsText(file);
-  };
+  const ok = !!result && "out" in result;
+  const okRes = (ok ? result : { out: "", cols: [], rows: [] }) as { out: string; cols: string[]; rows: unknown[][] };
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.4 }}
-      className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-    >
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        <h1 className="text-2xl sm:text-3xl font-bold text-center mb-6">
-          JSON to CSV Converter – Convert JSON Data into CSV
-        </h1>
-
-        {/* Controls */}
-        <div className="flex flex-wrap justify-center gap-3 sm:gap-4 mb-6">
-          <button
-            className={`px-4 py-2 rounded-full font-semibold ${mode === "json-to-csv"
-                ? "bg-blue-600 text-white"
-                : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
-              }`}
-            onClick={() => setMode("json-to-csv")}
-          >
-            JSON → CSV
-          </button>
-          <button
-            className={`px-4 py-2 rounded-full font-semibold ${mode === "csv-to-json"
-                ? "bg-blue-600 text-white"
-                : "bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300"
-              }`}
-            onClick={() => setMode("csv-to-json")}
-          >
-            CSV → JSON
-          </button>
-
-          <select
-            value={delimiter}
-            onChange={(e) => setDelimiter(e.target.value)}
-            className="px-3 py-2 rounded-lg border "
-          >
-            <option value=",">Comma (,)</option>
-            <option value=";">Semicolon (;)</option>
-            <option value="\t">Tab (↹)</option>
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-4">
+        <Segmented ariaLabel="Direction" value={mode} onChange={(m) => { setMode(m); setInput(""); }} options={[{ value: "json2csv", label: "JSON → CSV" }, { value: "csv2json", label: "CSV → JSON" }]} />
+        <div className="flex items-center gap-2">
+          <label htmlFor="delim" className="text-sm font-medium text-slate-600 dark:text-slate-400">Delimiter</label>
+          <select id="delim" value={delim} onChange={(e) => setDelim(e.target.value as Delim)} className="input w-auto py-1.5">
+            <option value=",">Comma ,</option>
+            <option value=";">Semicolon ;</option>
+            <option value={"\t"}>Tab</option>
+            <option value="|">Pipe |</option>
           </select>
+        </div>
+        <Toggle checked={header} onChange={setHeader} label="Header row" />
+        {mode === "json2csv" ? <Toggle checked={flat} onChange={setFlat} label="Flatten nested objects" /> : <Toggle checked={typesOn} onChange={setTypesOn} label="Detect numbers & booleans" />}
+      </div>
 
-          {mode === "json-to-csv" ? (
-            <label className="text-sm flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={includeHeaders}
-                onChange={(e) => setIncludeHeaders(e.target.checked)}
-              />
-              Include headers
-            </label>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel
+          title={mode === "json2csv" ? "JSON input" : "CSV input"}
+          actions={
+            <>
+              <label className="btn-secondary btn-sm"><Upload className="h-4 w-4" /> Open<input type="file" accept=".json,.csv,.tsv,.txt" className="sr-only" onChange={(e) => onUpload(e.target.files?.[0])} /></label>
+              <button type="button" onClick={() => setInput(mode === "json2csv" ? SAMPLE_JSON : SAMPLE_CSV)} className="btn-secondary btn-sm">Sample</button>
+              <button type="button" onClick={() => setInput("")} disabled={!input} className="btn-ghost btn-sm" aria-label="Clear"><Trash2 className="h-4 w-4" /></button>
+            </>
+          }
+        >
+          <label htmlFor="jc-in" className="sr-only">Input</label>
+          <textarea id="jc-in" value={input} onChange={(e) => setInput(e.target.value)} className="textarea min-h-[320px] text-sm" spellCheck={false} placeholder={mode === "json2csv" ? '[{"name": "Asha", "age": 28}]' : "name,age\nAsha,28"} />
+        </Panel>
+        <Panel
+          title={mode === "json2csv" ? "CSV output" : "JSON output"}
+          actions={
+            ok && (
+              <>
+                <button type="button" onClick={swap} className="btn-secondary btn-sm" title="Use output as input"><ArrowRightLeft className="h-4 w-4" /></button>
+                <CopyButton text={okRes.out} size="sm" />
+                <button
+                  type="button"
+                  onClick={() => (mode === "json2csv" ? downloadText("﻿" + okRes.out, delim === "\t" ? "data.tsv" : "data.csv", "text/csv") : downloadText(okRes.out, "data.json", "application/json"))}
+                  className="btn-primary btn-sm"
+                >
+                  <Download className="h-4 w-4" /> Download
+                </button>
+              </>
+            )
+          }
+        >
+          {result && "error" in result ? (
+            <Alert kind="error">{result.error}</Alert>
           ) : (
-            <label className="text-sm flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={hasHeaders}
-                onChange={(e) => setHasHeaders(e.target.checked)}
-              />
-              First row has headers
-            </label>
+            <textarea readOnly value={ok ? okRes.out : ""} className="textarea min-h-[320px] bg-slate-50 text-sm dark:bg-slate-900" aria-label="Output" placeholder="Output appears here." />
           )}
-
-          <button
-            onClick={() => fileRef.current?.click()}
-            className="px-3 py-2 bg-amber-500 text-white rounded-lg flex items-center gap-1"
-          >
-            <Upload className="h-4 w-4" /> File
-          </button>
-          <input
-            ref={fileRef}
-            type="file"
-            accept=".json,.csv,.txt"
-            onChange={handleFile}
-            className="hidden"
-          />
-          <button
-            onClick={() =>
-              setInput(mode === "json-to-csv" ? sampleJson : sampleCsv)
-            }
-            className="px-3 py-2 border rounded-lg"
-          >
-            Sample
-          </button>
-        </div>
-
-        {/* Editor */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Input */}
-          <div>
-            <label className="block text-sm font-semibold mb-2">
-              {mode === "json-to-csv" ? "Input (JSON Array)" : "Input (CSV)"}
-            </label>
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              rows={14}
-              placeholder={
-                mode === "json-to-csv" ? sampleJson : sampleCsv
-              }
-              className="w-full p-3 rounded-lg border  text-sm font-mono focus:ring-2 focus:ring-blue-400 outline-none resize-none"
-            />
-          </div>
-
-          {/* Output */}
-          <div>
-            <label className="block text-sm font-semibold mb-2">
-              {mode === "json-to-csv" ? "Output (CSV)" : "Output (JSON)"}
-            </label>
-            <div className="min-h-[200px] max-h-[360px] overflow-auto w-full p-3 rounded-lg border  text-sm font-mono whitespace-pre-wrap">
-              {error ? (
-                <div className="text-red-600 dark:text-red-400">
-                  ❌ {error}
-                </div>
-              ) : output ? (
-                <pre>{output}</pre>
-              ) : (
-                <div className="text-center">
-                  Result will appear here.
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* Buttons */}
-        <div className="flex flex-wrap justify-center gap-3 sm:gap-4 mt-6">
-          <button
-            onClick={handleConvert}
-            className="px-5 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-full font-semibold flex items-center gap-2"
-          >
-            <Zap className="h-4 w-4" /> Convert
-          </button>
-          <button
-            onClick={handleCopy}
-            className="px-5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-full font-semibold flex items-center gap-2"
-          >
-            <Copy className="h-4 w-4" /> {copied ? "Copied!" : "Copy"}
-          </button>
-          <button
-            onClick={handleDownload}
-            className="px-5 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-full font-semibold flex items-center gap-2"
-          >
-            <Download className="h-4 w-4" /> Download
-          </button>
-          <button
-            onClick={() => {
-              setInput("");
-              setOutput("");
-              setError(null);
-            }}
-            className="px-5 py-2 bg-red-500 hover:bg-red-600 text-white rounded-full font-semibold flex items-center gap-2"
-          >
-            <RefreshCcw className="h-4 w-4" /> Clear
-          </button>
-        </div>
-
-        {/* Info Section */}
-        <div className="mt-8 space-y-4">
-          <InfoDropdown
-            title="🔁 What is JSON ↔ CSV Converter?"
-            content="This tool lets you convert between JSON arrays and CSV format instantly — useful for spreadsheets, APIs, and data import/export tasks."
-          />
-          <InfoDropdown
-            title="⚙️ How to Use"
-            content="Paste JSON data or upload a file, select delimiter and headers, and click Convert. You can copy or download the result for quick use."
-          />
-          <InfoDropdown
-            title="🧾 Supported Formats"
-            content="Supports standard JSON arrays (of objects) and CSV files with optional headers. Handles commas, semicolons, and tab delimiters."
-          />
-          <InfoDropdown
-            title="🔒 Privacy & Offline"
-            content="Everything runs locally in your browser — no data is uploaded or stored. Safe and private for sensitive data."
-          />
-        </div>
+        </Panel>
       </div>
-      {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
-      </div>
-    </motion.div>
+
+      {ok && okRes.cols.length > 0 && (
+        <Panel title={`Preview · ${okRes.rows.length} rows × ${okRes.cols.length} columns`}>
+          <div className="max-h-96 overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full text-sm">
+              <thead className="sticky top-0 bg-slate-50 dark:bg-slate-800">
+                <tr>{okRes.cols.map((c) => <th key={c} className="whitespace-nowrap px-3 py-2 text-left font-semibold text-slate-700 dark:text-slate-200">{c}</th>)}</tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {okRes.rows.slice(0, 100).map((r, i) => (
+                  <tr key={i} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                    {okRes.cols.map((_, j) => <td key={j} className="max-w-xs truncate px-3 py-2 text-slate-600 dark:text-slate-300">{String((r as unknown[])[j] ?? "")}</td>)}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {okRes.rows.length > 100 && <p className="hint">Showing first 100 rows.</p>}
+        </Panel>
+      )}
+    </div>
   );
 }

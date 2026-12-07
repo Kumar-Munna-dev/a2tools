@@ -1,159 +1,187 @@
 "use client";
-import type { Metadata } from 'next';
-import RelatedTools from "@/app/components/RelatedTools";
-import { useEffect, useState } from "react";
+
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Play, Pause, Square, RotateCcw, Volume2 } from "lucide-react";
+import { Alert, Panel, Slider } from "@/app/components/ui/tool-ui";
+
+const SAMPLE =
+  "Welcome to A2Tool! This free text to speech tool reads any text aloud using the voices available in your browser. Try changing the voice, speed and pitch.";
 
 export default function TextToSpeechTTS() {
-  const [text, setText] = useState("");
-  const [pitch, setPitch] = useState(1);
+  const [supported, setSupported] = useState(true);
+  const [text, setText] = useState(SAMPLE);
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
+  const [voiceURI, setVoiceURI] = useState("");
+  const [lang, setLang] = useState("all");
   const [rate, setRate] = useState(1);
-  const [voiceList, setVoiceList] = useState<SpeechSynthesisVoice[]>([]);
-  const [selectedVoice, setSelectedVoice] = useState<string>("");
-  const [isSpeaking, setIsSpeaking] = useState(false);
-  const [currentUtterance, setCurrentUtterance] = useState<SpeechSynthesisUtterance | null>(null);
+  const [pitch, setPitch] = useState(1);
+  const [volume, setVolume] = useState(1);
+  const [status, setStatus] = useState<"idle" | "speaking" | "paused">("idle");
+  const [range, setRange] = useState<[number, number] | null>(null);
+  const textRef = useRef(text);
 
-  // Load available voices
   useEffect(() => {
-    const loadVoices = () => {
-      const voices = speechSynthesis.getVoices();
-      setVoiceList(voices);
-      if (voices.length > 0 && !selectedVoice) {
-        setSelectedVoice(voices[0].voiceURI);
-      }
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setSupported(false);
+      return;
+    }
+    const load = () => {
+      const v = window.speechSynthesis.getVoices();
+      if (!v.length) return;
+      setVoices(v);
+      setVoiceURI((cur) => cur || (v.find((x) => x.default) ?? v.find((x) => x.lang.startsWith("en")) ?? v[0]).voiceURI);
     };
-
-    loadVoices();
-    speechSynthesis.onvoiceschanged = loadVoices;
+    load();
+    window.speechSynthesis.addEventListener("voiceschanged", load);
+    return () => {
+      window.speechSynthesis.removeEventListener("voiceschanged", load);
+      window.speechSynthesis.cancel();
+    };
   }, []);
 
-  // Apply live pitch & speed changes while speaking
-  useEffect(() => {
-    if (currentUtterance) {
-      currentUtterance.pitch = pitch;
-      currentUtterance.rate = rate;
-    }
-  }, [pitch, rate, currentUtterance]);
+  const languages = useMemo(() => {
+    const map = new Map<string, string>();
+    voices.forEach((v) => {
+      const code = v.lang.split(/[-_]/)[0];
+      if (!map.has(code)) {
+        let name = code;
+        try {
+          name = new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+        } catch {}
+        map.set(code, name);
+      }
+    });
+    return [...map.entries()].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [voices]);
+
+  const shownVoices = lang === "all" ? voices : voices.filter((v) => v.lang.startsWith(lang));
 
   const speak = () => {
+    const synth = window.speechSynthesis;
     if (!text.trim()) return;
-
-    // Stop any current speech before starting again
-    speechSynthesis.cancel();
-
-    const utterance = new SpeechSynthesisUtterance(text);
-    utterance.pitch = pitch;
-    utterance.rate = rate;
-
-    const voice = voiceList.find((v) => v.voiceURI === selectedVoice);
-    if (voice) utterance.voice = voice;
-
-    utterance.onstart = () => setIsSpeaking(true);
-    utterance.onend = () => {
-      setIsSpeaking(false);
-      setCurrentUtterance(null);
+    if (status === "paused") {
+      synth.resume();
+      setStatus("speaking");
+      return;
+    }
+    synth.cancel();
+    textRef.current = text;
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voices.find((x) => x.voiceURI === voiceURI);
+    if (v) {
+      u.voice = v;
+      u.lang = v.lang;
+    }
+    u.rate = rate;
+    u.pitch = pitch;
+    u.volume = volume;
+    u.onboundary = (e) => {
+      if (e.name !== "word" && e.name !== undefined) return;
+      const start = e.charIndex;
+      const len = e.charLength || (textRef.current.slice(start).match(/^\S+/)?.[0].length ?? 0);
+      setRange([start, start + len]);
     };
-
-    setCurrentUtterance(utterance);
-    speechSynthesis.speak(utterance);
+    u.onend = () => {
+      setStatus("idle");
+      setRange(null);
+    };
+    u.onerror = () => {
+      setStatus("idle");
+      setRange(null);
+    };
+    synth.speak(u);
+    setStatus("speaking");
   };
 
-  const stopSpeaking = () => {
-    speechSynthesis.cancel();
-    setIsSpeaking(false);
-    setCurrentUtterance(null);
+  const pause = () => {
+    window.speechSynthesis.pause();
+    setStatus("paused");
+  };
+  const stop = () => {
+    window.speechSynthesis.cancel();
+    setStatus("idle");
+    setRange(null);
   };
 
+  if (!supported) return <Alert kind="error">Your browser does not support speech synthesis. Please try Chrome, Edge or Safari.</Alert>;
+
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const estSeconds = Math.round((words / 150) * 60 / rate);
 
   return (
-    <div className="flex flex-col items-center mb-5  sm:flex-row sm:items-start ">
-      <div className="w-screen order-1 dark:bg-slate-950 shadow-md rounded-2xl p-6 sm:order-2">
-        <h1 className="text-2xl sm:text-3xl font-semibold text-center mb-4">Text to Speech (TTS)</h1>
-        <p className="text-sm dark:text-slate-100 text-center mb-4">Convert your text into natural-sounding speech with multiple voice models.</p>
-
-        {/* Text Area */}
-        <textarea
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Type or paste text to convert into speech..."
-          className="w-full min-h-[160px] sm:min-h-[220px] p-3 border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-400 resize-vertical"
-        />
-
-        {/* Voice Selection */}
-        <div className="mt-4">
-          <label className="text-sm font-medium dark:text-slate-100">Voice Model:</label>
-          <select
-            value={selectedVoice}
-            onChange={(e) => setSelectedVoice(e.target.value)}
-            className="w-full mt-1 p-2 border rounded-lg focus:ring-2 focus:ring-blue-400"
-          >
-            {voiceList.map((voice, index) => (
-              <option key={index} value={voice.voiceURI}>
-                {voice.name} ({voice.lang})
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* Pitch & Speed Controls */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-4">
-          <div>
-            <label className="text-sm font-medium dark:text-slate-100">Pitch: {pitch}</label>
-            <input
-              type="range"
-              min="0.5"
-              max="2"
-              step="0.1"
-              value={pitch}
-              onChange={(e) => setPitch(Number(e.target.value))}
-              className="w-full"
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <Panel title="Text" actions={<span className="text-xs text-slate-500 dark:text-slate-400">{words} words · ~{estSeconds}s</span>}>
+        {status === "idle" ? (
+          <>
+            <label htmlFor="tts-text" className="sr-only">Text to read aloud</label>
+            <textarea
+              id="tts-text"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="Type or paste text to read aloud…"
+              className="input min-h-[300px] resize-y font-sans text-base leading-relaxed"
             />
+          </>
+        ) : (
+          <div className="card-muted min-h-[300px] whitespace-pre-wrap p-4 text-base leading-relaxed text-slate-700 dark:text-slate-300" aria-live="off">
+            {range ? (
+              <>
+                {textRef.current.slice(0, range[0])}
+                <mark className="rounded bg-brand-200 px-0.5 text-slate-900 dark:bg-brand-500/40 dark:text-white">{textRef.current.slice(range[0], range[1])}</mark>
+                {textRef.current.slice(range[1])}
+              </>
+            ) : (
+              textRef.current
+            )}
           </div>
+        )}
+        <div className="mt-4 flex flex-wrap gap-2">
+          {status !== "speaking" ? (
+            <button type="button" onClick={speak} disabled={!text.trim() || !voices.length} className="btn-primary">
+              <Play className="h-4 w-4" /> {status === "paused" ? "Resume" : "Play"}
+            </button>
+          ) : (
+            <button type="button" onClick={pause} className="btn-primary">
+              <Pause className="h-4 w-4" /> Pause
+            </button>
+          )}
+          <button type="button" onClick={stop} disabled={status === "idle"} className="btn-secondary">
+            <Square className="h-4 w-4" /> Stop
+          </button>
+          <button type="button" onClick={() => setText("")} disabled={status !== "idle" || !text} className="btn-ghost">
+            Clear
+          </button>
+        </div>
+      </Panel>
 
+      <Panel title="Voice settings" actions={<button type="button" onClick={() => { setRate(1); setPitch(1); setVolume(1); }} className="btn-ghost btn-sm"><RotateCcw className="h-4 w-4" /> Reset</button>}>
+        <div className="space-y-5">
           <div>
-            <label className="text-sm font-medium dark:text-slate-100">Speed: {rate}</label>
-            <input
-              type="range"
-              min="0.5"
-              max="2"
-              step="0.1"
-              value={rate}
-              onChange={(e) => setRate(Number(e.target.value))}
-              className="w-full"
-            />
+            <label htmlFor="tts-lang" className="label">Language</label>
+            <select id="tts-lang" value={lang} onChange={(e) => setLang(e.target.value)} className="input">
+              <option value="all">All languages ({voices.length} voices)</option>
+              {languages.map(([code, name]) => (
+                <option key={code} value={code}>{name}</option>
+              ))}
+            </select>
           </div>
+          <div>
+            <label htmlFor="tts-voice" className="label">Voice</label>
+            <select id="tts-voice" value={voiceURI} onChange={(e) => setVoiceURI(e.target.value)} className="input">
+              {shownVoices.map((v) => (
+                <option key={v.voiceURI} value={v.voiceURI}>
+                  {v.name} ({v.lang}){v.localService ? "" : " · online"}
+                </option>
+              ))}
+            </select>
+            {!voices.length && <p className="hint">Loading voices…</p>}
+          </div>
+          <Slider label="Speed" value={rate} onChange={setRate} min={0.5} max={2} step={0.1} format={(v) => `${v.toFixed(1)}×`} />
+          <Slider label="Pitch" value={pitch} onChange={setPitch} min={0} max={2} step={0.1} format={(v) => v.toFixed(1)} />
+          <Slider label={<span className="flex items-center gap-1"><Volume2 className="h-4 w-4" /> Volume</span>} value={volume} onChange={setVolume} min={0} max={1} step={0.05} format={(v) => `${Math.round(v * 100)}%`} />
+          <p className="hint">Changes apply the next time you press Play.</p>
         </div>
-
-        {/* Buttons */}
-        <div className="flex gap-3 mt-5 flex-wrap">
-
-          <button
-            onClick={speak}
-            disabled={isSpeaking}
-            className="px-4 py-2 bg-blue-600 text-white rounded-lg disabled:opacity-50"
-          >▶️ Play</button>
-
-          <button
-            onClick={() => speechSynthesis.pause()}
-            className="px-4 py-2 bg-yellow-500 text-white rounded-lg"
-          >⏸ Pause</button>
-
-          <button
-            onClick={() => speechSynthesis.resume()}
-            className="px-4 py-2 bg-green-600 text-white rounded-lg"
-          >▶️ Resume</button>
-
-          <button
-            onClick={stopSpeaking}
-            className="px-4 py-2 bg-red-500 text-white rounded-lg"
-          >⏹ Stop</button>
-        </div>
-
-        <div className="mt-6 text-xs text-gray-500">Tip: Change voice model, pitch, and speed while speaking for real-time effects.</div>
-      </div>
-      {/* Here Moblie card */}
-      <div className="w-max order-2 flex p-5 items-center justify-center sm:order-1" >
-        <RelatedTools currentTool="Text" />
-      </div>
+      </Panel>
     </div>
   );
 }

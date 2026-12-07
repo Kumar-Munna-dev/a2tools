@@ -1,97 +1,53 @@
-import { ArrowRight, AlertCircle, Clock, FileText, Mail, Shield } from "lucide-react";
+import Link from "next/link";
+import StaticPage from "@/app/components/StaticPage";
+import { SITE } from "@/app/data/tools";
+import { pageMetadata } from "@/app/utils/seo";
 
-export const metadata = {
-  title: "Terms of Service | A2Tool",
-  description:
-    "Read the simple Terms of Service for A2Tool and understand how our browser-based PDF, image, text, and file tools are meant to be used.",
-};
-
-export const dynamic = "force-static";
+export const metadata = pageMetadata({
+  title: "Terms of Use",
+  description: "The terms for using A2Tool's free online tools: acceptable use, accuracy of results, intellectual property and limitation of liability.",
+  path: "/terms",
+});
 
 export default function TermsPage() {
   return (
-    <main className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen">
-      <section className="container mx-auto px-6 py-16 max-w-5xl">
-        <div className="space-y-6">
-          <p className="text-sm uppercase tracking-[0.3em] text-slate-500 dark:text-slate-400">
-            Terms of Service
-          </p>
-          <h1 className="text-4xl font-bold">Easy, fair terms for A2Tool.</h1>
-          <p className="max-w-3xl text-lg leading-8 text-slate-700 dark:text-slate-300">
-            By using A2Tool, you agree to keep the experience safe, fair, and respectful. These simple terms explain what is expected.
-          </p>
-          <p className="text-sm text-slate-500 dark:text-slate-400">Last updated: November 5, 2025</p>
-        </div>
+    <StaticPage
+      eyebrow="Legal"
+      crumb="Terms of Use"
+      path="/terms"
+      title="Terms of Use"
+      updated="December 7, 2026"
+      intro={<p>By using {SITE.name} you agree to these simple terms. Please read them — they&apos;re short.</p>}
+    >
+      <article className="prose-content card mx-auto max-w-3xl p-6 sm:p-10">
+        <h2>1. Using the tools</h2>
+        <p>{SITE.name} tools are free for personal and commercial use. You may not use the site to break the law, to harm others, or to attack, overload or scrape the service.</p>
 
-        <div className="mt-14 space-y-8">
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <FileText className="h-6 w-6 text-cyan-600" />
-              <h2 className="text-2xl font-semibold">Use the site responsibly</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              A2Tool is built to help you work with PDFs, images, text, and files. Use it for legal and respectful purposes.
-            </p>
-          </section>
+        <h2>2. Your content</h2>
+        <p>You keep all rights to the files and text you use with our tools. Because processing happens in your browser, we don&apos;t receive or store your content (see the <Link href="/privacy-policy/">Privacy Policy</Link> for the few exceptions).</p>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Shield className="h-6 w-6 text-green-600" />
-              <h2 className="text-2xl font-semibold">Permitted use</h2>
-            </div>
-            <ul className="list-disc space-y-3 pl-6 text-slate-700 dark:text-slate-300">
-              <li>Use A2Tool for personal or business tasks.</li>
-              <li>All tools run locally in your browser without extra installation.</li>
-              <li>Files are processed locally and are not uploaded unless explicitly stated.</li>
-            </ul>
-          </section>
+        <h2>3. Accuracy of results</h2>
+        <p>
+          We work hard to make every tool accurate, but results are provided &quot;as is&quot;. Calculators (EMI, GST, BMI and others) give estimates for
+          information only and are not financial, tax or medical advice. Exchange rates are reference rates and may differ from your bank&apos;s rate.
+          Always double-check important results.
+        </p>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <AlertCircle className="h-6 w-6 text-red-600" />
-              <h2 className="text-2xl font-semibold">What not to do</h2>
-            </div>
-            <ul className="list-disc space-y-3 pl-6 text-slate-700 dark:text-slate-300">
-              <li>Do not process illegal, harmful, or copyrighted content without permission.</li>
-              <li>Do not overload the site with bots or automation.</li>
-              <li>Do not reverse engineer, copy, or redistribute the platform.</li>
-            </ul>
-          </section>
+        <h2>4. Availability</h2>
+        <p>We may add, change or remove tools at any time. We aim for the site to be available all the time but can&apos;t guarantee it.</p>
 
-          <section className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Clock className="h-6 w-6 text-indigo-600" />
-              <h2 className="text-2xl font-semibold">Privacy note</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              Files are processed in your browser and are not stored by A2Tool. See our Privacy Policy for full details.
-            </p>
-          </section>
+        <h2>5. Third-party services</h2>
+        <p>Some tools use third-party services (such as TinyURL or OpenStreetMap). Their own terms apply when you use those features.</p>
 
-          <section className="rounded-3xl border border-slate-200 bg-slate-50 p-6 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-3 mb-4 text-slate-900 dark:text-slate-100">
-              <Mail className="h-6 w-6 text-cyan-600" />
-              <h2 className="text-2xl font-semibold">Questions?</h2>
-            </div>
-            <p className="text-slate-700 dark:text-slate-300">
-              Email us at{' '}
-              <a href="mailto:support@a2tool.com" className="font-medium text-cyan-600 hover:underline dark:text-cyan-400">
-                support@a2tool.com
-              </a>
-              .
-            </p>
-          </section>
-        </div>
+        <h2>6. Limitation of liability</h2>
+        <p>To the extent permitted by law, {SITE.name} is not liable for any loss or damage arising from your use of the tools, including lost data. Keep a copy of your original files.</p>
 
-        <div className="mt-16 text-center">
-          <a
-            href="/"
-            className="inline-flex items-center gap-2 rounded-full bg-slate-900 px-6 py-3 text-white transition hover:bg-slate-800"
-          >
-            Back to A2Tool <ArrowRight className="w-4 h-4" />
-          </a>
-        </div>
-      </section>
-    </main>
+        <h2>7. Intellectual property</h2>
+        <p>The {SITE.name} name, logo, design and code belong to us. Please don&apos;t copy the site or present it as your own.</p>
+
+        <h2>8. Contact</h2>
+        <p>Questions? Email <a href={`mailto:${SITE.email}`}>{SITE.email}</a> or visit the <Link href="/contact/">contact page</Link>.</p>
+      </article>
+    </StaticPage>
   );
 }

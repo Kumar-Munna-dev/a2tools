@@ -1,271 +1,185 @@
 "use client";
-import React, { useState, useEffect, useCallback } from 'react';
-import { Phone, MapPin, Search, Calendar, Info, Shield, ArrowRight, User } from 'lucide-react';
-import { Country, DeviceData, TrackerStatus } from '@/app/types';
-import { COUNTRIES, MOCK_LOCATIONS, TRACKING_STEPS } from '@/app/components/constants';
-import InteractiveMap from '@/app/components/InteractiveMap';
-import TrackingOverlay from '@/app/components/TrackingOverlayProps';
-import RelatedTools from '@/app/components/RelatedTools';
 
-const PhoneNumber: React.FC = () => {
-  const [status, setStatus] = useState<TrackerStatus>(TrackerStatus.IDLE);
-  const [phoneNumber, setPhoneNumber] = useState('');
-  const [selectedCountry, setSelectedCountry] = useState<Country>(COUNTRIES[0]);
-  const [progress, setProgress] = useState(0);
-  const [currentStepIndex, setCurrentStepIndex] = useState(0);
-  const [deviceData, setDeviceData] = useState<DeviceData | null>(null);
-  const [sessionId, setSessionId] = useState('');
+import { useMemo, useState } from "react";
+import { Phone, CheckCircle2, XCircle, Info } from "lucide-react";
+import { Alert, CopyButton, Panel } from "@/app/components/ui/tool-ui";
 
-  useEffect(() => {
-    // Generate a unique session ID on mount
-    const randomId = Math.random().toString(16).substring(2, 10) + 
-                     Math.random().toString(16).substring(2, 10);
-    setSessionId(randomId);
-  }, []);
+/** [ISO, name, dial code, valid national-number lengths, lat, lng, map span°] */
+type C = [string, string, string, number[], number, number, number];
+const COUNTRIES: C[] = [
+  ["IN", "India", "91", [10], 22.5, 79, 14], ["US", "United States", "1", [10], 39.8, -98.6, 30], ["CA", "Canada", "1", [10], 56.1, -106.3, 40],
+  ["GB", "United Kingdom", "44", [9, 10], 54, -2.5, 8], ["AU", "Australia", "61", [9], -25.3, 133.8, 35], ["AE", "United Arab Emirates", "971", [8, 9], 24.3, 54.4, 4],
+  ["SA", "Saudi Arabia", "966", [9], 23.9, 45.1, 15], ["PK", "Pakistan", "92", [9, 10], 30.4, 69.3, 12], ["BD", "Bangladesh", "880", [10], 23.7, 90.4, 5],
+  ["NP", "Nepal", "977", [8, 10], 28.4, 84.1, 6], ["LK", "Sri Lanka", "94", [9], 7.9, 80.8, 3], ["DE", "Germany", "49", [10, 11], 51.2, 10.4, 8],
+  ["FR", "France", "33", [9], 46.6, 2.2, 9], ["IT", "Italy", "39", [9, 10], 42.5, 12.6, 10], ["ES", "Spain", "34", [9], 40.4, -3.7, 9],
+  ["NL", "Netherlands", "31", [9], 52.1, 5.3, 3], ["BE", "Belgium", "32", [8, 9], 50.5, 4.5, 2.5], ["CH", "Switzerland", "41", [9], 46.8, 8.2, 3],
+  ["SE", "Sweden", "46", [7, 8, 9], 62, 15, 14], ["NO", "Norway", "47", [8], 64.5, 11, 15], ["DK", "Denmark", "45", [8], 56, 10, 4],
+  ["IE", "Ireland", "353", [9], 53.4, -8, 4], ["PT", "Portugal", "351", [9], 39.6, -8, 5], ["PL", "Poland", "48", [9], 52, 19.1, 8],
+  ["RU", "Russia", "7", [10], 61.5, 100, 60], ["TR", "Turkey", "90", [10], 39, 35, 12], ["IL", "Israel", "972", [8, 9], 31.4, 35, 3],
+  ["EG", "Egypt", "20", [10], 26.8, 30.8, 10], ["ZA", "South Africa", "27", [9], -30.6, 22.9, 12], ["NG", "Nigeria", "234", [10], 9.1, 8.7, 10],
+  ["KE", "Kenya", "254", [9], 0, 37.9, 8], ["CN", "China", "86", [11], 35.9, 104.2, 35], ["JP", "Japan", "81", [9, 10], 36.2, 138.3, 14],
+  ["KR", "South Korea", "82", [9, 10], 36.5, 127.9, 5], ["SG", "Singapore", "65", [8], 1.35, 103.8, 0.5], ["MY", "Malaysia", "60", [9, 10], 4.2, 102, 12],
+  ["ID", "Indonesia", "62", [9, 10, 11, 12], -2.5, 118, 30], ["TH", "Thailand", "66", [9], 15.9, 101, 12], ["PH", "Philippines", "63", [10], 12.9, 121.8, 14],
+  ["VN", "Vietnam", "84", [9, 10], 14.1, 108.3, 14], ["HK", "Hong Kong", "852", [8], 22.3, 114.2, 0.6], ["NZ", "New Zealand", "64", [8, 9, 10], -41, 174, 14],
+  ["BR", "Brazil", "55", [10, 11], -14.2, -51.9, 35], ["MX", "Mexico", "52", [10], 23.6, -102.5, 25], ["AR", "Argentina", "54", [10], -38.4, -63.6, 30],
+  ["CO", "Colombia", "57", [10], 4.6, -74.3, 12], ["CL", "Chile", "56", [9], -35.7, -71.5, 30], ["QA", "Qatar", "974", [8], 25.3, 51.2, 1.5],
+  ["KW", "Kuwait", "965", [8], 29.3, 47.5, 1.5], ["OM", "Oman", "968", [8], 21.5, 55.9, 8], ["BH", "Bahrain", "973", [8], 26, 50.6, 0.6],
+];
 
-  const startTracking = () => {
-    if (!phoneNumber) return;
-    setStatus(TrackerStatus.TRACKING);
-    setProgress(0);
-    setCurrentStepIndex(0);
-    setDeviceData(null);
-  };
+const flag = (iso: string) => String.fromCodePoint(...[...iso].map((c) => 127397 + c.charCodeAt(0)));
 
-  useEffect(() => {
-    if (status === TrackerStatus.TRACKING) {
-      const interval = setInterval(() => {
-        setProgress((prev) => {
-          if (prev >= 100) {
-            clearInterval(interval);
-            completeTracking();
-            return 100;
-          }
-          const increment = Math.random() * 8;
-          return Math.min(prev + increment, 100);
-        });
-      }, 400);
+function groupNational(n: string, iso: string) {
+  if (iso === "US" || iso === "CA") return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : n;
+  if (iso === "IN") return n.length === 10 ? `${n.slice(0, 5)} ${n.slice(5)}` : n;
+  return n.replace(/(\d{3,4})(?=(\d{3,4})+$)/g, "$1 ").trim();
+}
 
-      const stepInterval = setInterval(() => {
-        setCurrentStepIndex((prev) => (prev < TRACKING_STEPS.length - 1 ? prev + 1 : prev));
-      }, 1500);
-
-      return () => {
-        clearInterval(interval);
-        clearInterval(stepInterval);
-      };
+function detect(digits: string): C | null {
+  // longest matching dial code wins (e.g. 971 before 97)
+  for (const len of [3, 2, 1]) {
+    const code = digits.slice(0, len);
+    const matches = COUNTRIES.filter((c) => c[2] === code);
+    if (matches.length) {
+      if (code === "1") {
+        const canadaAreas = ["204", "226", "236", "249", "250", "289", "306", "343", "365", "403", "416", "418", "431", "437", "438", "450", "506", "514", "519", "548", "579", "581", "587", "604", "613", "639", "647", "672", "705", "709", "778", "780", "782", "807", "819", "825", "867", "873", "902", "905"];
+        return canadaAreas.includes(digits.slice(1, 4)) ? matches.find((m) => m[0] === "CA")! : matches.find((m) => m[0] === "US")!;
+      }
+      return matches[0];
     }
-  }, [status]);
+  }
+  return null;
+}
 
-  const completeTracking = () => {
-    const mockLoc = MOCK_LOCATIONS[Math.floor(Math.random() * MOCK_LOCATIONS.length)];
-    const data: DeviceData = {
-      phoneNumber: selectedCountry.dialCode + phoneNumber,
-      country: selectedCountry.name,
-      region: mockLoc.region,
-      city: mockLoc.city,
-      street: mockLoc.street,
-      build: Math.floor(Math.random() * 200).toString(),
-      location: `${mockLoc.lat.toFixed(4)}, ${mockLoc.lng.toFixed(4)}`,
-      routes: 'Active Data Link',
-      latitude: mockLoc.lat,
-      longitude: mockLoc.lng
+export default function PhoneNumberLookup() {
+  const [iso, setIso] = useState("IN");
+  const [input, setInput] = useState("");
+
+  const res = useMemo((): { error: string } | { country: C; national: string; valid: boolean; type: string; e164: string; intl: string; local: string } | null => {
+    const raw = input.trim();
+    if (!raw) return null;
+    let digits = raw.replace(/[^\d+]/g, "");
+    let country: C | null = null;
+    if (digits.startsWith("+") || digits.startsWith("00")) {
+      digits = digits.replace(/^\+|^00/, "");
+      country = detect(digits);
+      if (!country) return { error: "Unknown country code." };
+      digits = digits.slice(country[2].length);
+    } else {
+      country = COUNTRIES.find((c) => c[0] === iso)!;
+      digits = digits.replace(/^0+/, ""); // drop trunk prefix like 0 in 09876…
+      if (digits.startsWith(country[2]) && digits.length > Math.max(...country[3])) digits = digits.slice(country[2].length);
+    }
+    const valid = country[3].includes(digits.length);
+    let type = "Unknown";
+    if (country[0] === "IN") type = /^[6-9]/.test(digits) ? "Mobile" : "Landline";
+    else if (country[0] === "GB") type = digits.startsWith("7") ? "Mobile" : "Landline";
+    else if (country[0] === "US" || country[0] === "CA") type = "Mobile or landline";
+    else if (country[0] === "AE") type = digits.startsWith("5") ? "Mobile" : "Landline";
+    else if (country[0] === "AU") type = digits.startsWith("4") ? "Mobile" : "Landline";
+    return {
+      country,
+      national: digits,
+      valid,
+      type,
+      e164: `+${country[2]}${digits}`,
+      intl: `+${country[2]} ${groupNational(digits, country[0])}`,
+      local: country[0] === "IN" || country[0] === "GB" ? `0${groupNational(digits, country[0])}` : groupNational(digits, country[0]),
     };
-    setDeviceData(data);
-    setStatus(TrackerStatus.COMPLETED);
-  };
+  }, [input, iso]);
 
-  const handleReset = () => {
-    setStatus(TrackerStatus.IDLE);
-    setPhoneNumber('');
-    setProgress(0);
-    setDeviceData(null);
-  };
+  const c = res && "country" in res ? res.country : COUNTRIES.find((x) => x[0] === iso)!;
+  const bbox = `${c[5] - c[6]},${c[4] - c[6] * 0.6},${c[5] + c[6]},${c[4] + c[6] * 0.6}`;
 
   return (
-    <div className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50">
-
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-      {/* Header Bar */}
-      <header className=" border-b border-gray-200 px-6 py-4">
-                  <h1 className='flex items-center justify-center font-bold text-4xl mb-10'>Phone Number Location Tracker Online</h1>
-        <div className="max-w-6xl mx-auto flex flex-col md:flex-row md:items-center justify-between gap-4">
-
-
-          <div className="flex items-center gap-4">
-            <div className="w-10 h-10 rounded-full bg-blue-100 flex items-center justify-center text-blue-600">
-              <User size={24} />
-            </div>
-            <div>
-              <p className="text-xs uppercase font-bold tracking-wider">Device Identity</p>
-              <h2 className="font-semibold">
-                {status === TrackerStatus.IDLE ? 'Awaiting Input...' : selectedCountry.dialCode + ' ' + phoneNumber}
-              </h2>
-            </div>
-          </div>
-          <div className="flex flex-col md:items-end text-sm">
-            <div className="flex items-center gap-2 ">
-              <Calendar size={14} />
-              <span>Today: {new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })}</span>
-            </div>
-            <p className="dark:text-slate-400 font-mono text-[10px] mt-1">ID: {sessionId}</p>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Content Area */}
-      <main className="flex-1 max-w-6xl w-full mx-auto p-4 md:p-6 space-y-6">
-        
-        {/* Tracking Controls / Status */}
-        <section className="animate-in fade-in duration-700">
-          {status === TrackerStatus.TRACKING ? (
-            <TrackingOverlay progress={progress} currentStep={TRACKING_STEPS[currentStepIndex]} />
-          ) : (
-            <div className=" p-8 rounded-2xl border border-gray-200 shadow-sm transition-all">
-               {status === TrackerStatus.IDLE ? (
-                 <div className="max-w-xl mx-auto text-center space-y-6">
-                    <div className="space-y-2">
-                      <h2 className="text-2xl font-bold">Geospatial Locator</h2>
-                      <p className="text-slate-400">Enter the target phone number in international format to begin triangulation.</p>
-                    </div>
-                    
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <div className="relative flex-1">
-                        <select 
-                          className="w-full border border-gray-200 rounded-lg py-3 px-4 appearance-none focus:outline-none focus:ring-2 focus:ring-blue-500/20 font-medium"
-                          value={selectedCountry.code}
-                          onChange={(e) => {
-                            const found = COUNTRIES.find(c => c.code === e.target.value);
-                            if (found) setSelectedCountry(found);
-                          }}
-                        >
-                          {COUNTRIES.map(c => (
-                            <option key={c.code} value={c.code}>
-                              {c.flag} {c.name} ({c.dialCode})
-                            </option>
-                          ))}
-                        </select>
-                        <div className="absolute right-4 top-1/2 -translate-y-1/2 pointer-events-none ">
-                          <Info size={16} />
-                        </div>
-                      </div>
-                      
-                      <div className="flex-[2] relative">
-                        <input 
-                          type="tel"
-                          placeholder="9133425499"
-                          className="w-full border border-gray-200 rounded-lg py-3 px-4 focus:outline-none focus:ring-2 focus:ring-blue-500/20 text-lg font-mono tracking-wider"
-                          value={phoneNumber}
-                          onChange={(e) => setPhoneNumber(e.target.value.replace(/\D/g, ''))}
-                        />
-                      </div>
-                    </div>
-
-                    <button 
-                      onClick={startTracking}
-                      disabled={!phoneNumber}
-                      className={`w-full py-4 rounded-lg border-2 hover:border-indigo-400 font-bold text-lg uppercase tracking-widest transition-all flex items-center justify-center gap-2 
-                        ${phoneNumber ? 'shadow-lg shadow-emerald-500/20' : 'cursor-not-allowed'}`}
-                    >
-                      Launch <ArrowRight size={20} />
-                    </button>
-                    
-                    <p className="text-xs flex items-center justify-center gap-1">
-                      <Shield size={12} />
-                      Encrypted End-to-End Search Session
-                    </p>
-                 </div>
-               ) : (
-                 <div className="flex items-center justify-between">
-                    <div>
-                      <h2 className="text-xl font-bold ">Tracking Complete</h2>
-                      <p className="text-sm text-emerald-600 font-medium flex items-center gap-1">
-                        <span className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse"></span>
-                        Device data successfully retrieved
-                      </p>
-                    </div>
-                    <button 
-                      onClick={handleReset}
-                      className="px-6 py-2 hover:bg-slate-200 rounded-lg text-sm font-semibold transition-colors"
-                    >
-                      New Search
-                    </button>
-                 </div>
-               )}
-            </div>
-          )}
-        </section>
-
-        {/* Dashboard Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 h-[500px]">
-          {/* Data List */}
-          <section className="rounded-2xl border border-gray-200 shadow-sm flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between">
-              <h3 className="font-boldflex items-center gap-2">
-                Device Data <Info size={14} className="text-slate-400" />
-              </h3>
-            </div>
-            <div className="flex-1 p-6 overflow-y-auto">
-              {deviceData ? (
-                <ul className="space-y-4">
-                  {Object.entries(deviceData).map(([key, value]) => (
-                    <li key={key} className="flex items-center justify-between group">
-                      <div className="flex items-center gap-3">
-                        <div className="w-2 h-2 rounded-full bg-blue-500 group-hover:scale-125 transition-transform"></div>
-                        <span className="text-sm capitalize">{key}</span>
-                      </div>
-                      <span className="font-mono text-sm font-semibold">
-                        {value}
-                      </span>
-                    </li>
+    <div className="grid gap-6 lg:grid-cols-2">
+      <div className="space-y-6">
+        <Panel title="Enter a phone number">
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-[200px_1fr]">
+              <div>
+                <label htmlFor="ph-country" className="label">Country</label>
+                <select id="ph-country" value={iso} onChange={(e) => setIso(e.target.value)} className="input">
+                  {[...COUNTRIES].sort((a, b) => a[1].localeCompare(b[1])).map((x) => (
+                    <option key={x[0]} value={x[0]}>{flag(x[0])} {x[1]} (+{x[2]})</option>
                   ))}
-                </ul>
-              ) : (
-                <div className="h-full flex flex-col items-center justify-center text-center space-y-4 opacity-40">
-                  <div className="w-16 h-16 rounded-full flex items-center justify-center">
-                    <Search size={32} />
-                  </div>
-                  <p className="font-medium">Awaiting localization results...</p>
+                </select>
+              </div>
+              <div>
+                <label htmlFor="ph-num" className="label">Phone number</label>
+                <div className="relative">
+                  <Phone className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" aria-hidden="true" />
+                  <input
+                    id="ph-num"
+                    type="tel"
+                    inputMode="tel"
+                    autoComplete="off"
+                    value={input}
+                    onChange={(e) => setInput(e.target.value)}
+                    placeholder="98765 43210 or +44 7911 123456"
+                    className="input pl-10 text-base"
+                  />
                 </div>
-              )}
+              </div>
             </div>
-          </section>
+            <p className="hint">Tip: start with + to detect the country automatically.</p>
+          </div>
+        </Panel>
 
-          {/* Map Section */}
-          <section className="rounded-2xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
-            <div className="px-6 py-4 border-b border-gray-100">
-              <h3 className="font-bold">Device Geolocation</h3>
+        {res && "error" in res && <Alert kind="error">{res.error}</Alert>}
+
+        {res && "country" in res && (
+          <Panel title="Result">
+            <div className={`mb-4 flex items-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold ${res.valid ? "bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300" : "bg-amber-50 text-amber-700 dark:bg-amber-500/10 dark:text-amber-300"}`}>
+              {res.valid ? <CheckCircle2 className="h-5 w-5" /> : <XCircle className="h-5 w-5" />}
+              {res.valid ? "Valid length for this country" : `Unusual length — ${res.country[1]} numbers have ${res.country[3].join(" or ")} digits (you entered ${res.national.length})`}
             </div>
-            <div className="flex-1 relative">
-              {deviceData ? (
-                <InteractiveMap lat={deviceData.latitude} lng={deviceData.longitude} />
-              ) : (
-                <div className="w-full h-full flex items-center justify-center overflow-hidden">
-                   <div className="relative scale-150 grayscale opacity-20 pointer-events-none">
-                     <MapPin size={120} className="" />
-                   </div>
-                   <p className="absolute font-semibold uppercase tracking-widest text-xs">Waiting for coordinates</p>
+            <dl className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
+              {[
+                ["Country", `${flag(res.country[0])} ${res.country[1]}`],
+                ["Country code", `+${res.country[2]}`],
+                ["Number type", res.type],
+                ["International", res.intl],
+                ["E.164", res.e164],
+                ["National", res.local],
+              ].map(([k, v]) => (
+                <div key={k} className="flex items-center justify-between gap-3 py-2.5">
+                  <dt className="text-slate-500 dark:text-slate-400">{k}</dt>
+                  <dd className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                    <span className="font-mono">{v}</span>
+                    {["International", "E.164"].includes(k) && <CopyButton text={v} label="" size="sm" className="btn-ghost" />}
+                  </dd>
                 </div>
-              )}
+              ))}
+            </dl>
+            <div className="mt-4 flex flex-wrap gap-2">
+              <a href={`tel:${res.e164}`} className="btn-secondary btn-sm">Call</a>
+              <a href={`https://wa.me/${res.e164.slice(1)}`} target="_blank" rel="noopener noreferrer nofollow" className="btn-secondary btn-sm">Open in WhatsApp</a>
+              <a href={`sms:${res.e164}`} className="btn-secondary btn-sm">Send SMS</a>
             </div>
-          </section>
+          </Panel>
+        )}
+
+        <Alert kind="info">
+          <span className="flex gap-2">
+            <Info className="mt-0.5 h-4 w-4 shrink-0" />
+            <span>
+              This tool identifies the country and format of a number. It cannot — and no public website can — show a person&apos;s live location from a phone number.
+            </span>
+          </span>
+        </Alert>
+      </div>
+
+      <Panel title={`${flag(c[0])} ${c[1]}`} className="h-fit">
+        <div className="overflow-hidden rounded-xl border border-slate-200 dark:border-slate-800">
+          <iframe
+            title={`Map of ${c[1]}`}
+            src={`https://www.openstreetmap.org/export/embed.html?bbox=${encodeURIComponent(bbox)}&layer=mapnik`}
+            className="h-[380px] w-full"
+            loading="lazy"
+          />
         </div>
-      </main>
-
-      {/* Footer Branding */}
-      <footer className="py-6 px-4 text-center">
-        <p className="text-[10px] max-w-2xl mx-auto leading-relaxed uppercase tracking-tight">
-          Obtained data will be available in the section "Geolocation" of the Dashboard. 
-          All the information about our customers is stored on the resource servers in encrypted form. 
-          This tool is for educational simulation purposes only.
-        </p>
-      </footer>
-      </div>
-            {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
-      </div>
+        <p className="hint mt-2">Map shows the country only. © OpenStreetMap contributors.</p>
+      </Panel>
     </div>
   );
-};
-
-export default PhoneNumber;
+}

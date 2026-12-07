@@ -1,486 +1,213 @@
 "use client";
 
-import React, { useRef, useState, useEffect } from "react";
-import {
-  Upload,
-  Download,
-  X,
-  Image as ImageIcon,
-  Zap,
-  RotateCw,
-  Maximize,
-  RefreshCw,
-} from "lucide-react";
-import ImageDropzone from "@/app/components/ImageDropzone";
+import { useState } from "react";
+import { Archive, Download, Loader2, Trash2, RefreshCw } from "lucide-react";
+import { Alert, Panel, Segmented, Slider, Toggle, canvasToBlob, downloadBlob, formatBytes, baseName } from "@/app/components/ui/tool-ui";
+import { ImageDrop, readImage, makeCanvas } from "../shared";
 
-type SupportedFormat =
-  | "image/jpeg"
-  | "image/png"
-  | "image/webp"
-  | "image/avif"
-  | "image/gif"
-  | "image/bmp"
-  | "image/x-icon"
-  | "image/tiff";
+type Target = "image/jpeg" | "image/png" | "image/webp" | "image/avif" | "image/bmp" | "image/x-icon";
+type Item = { id: number; file: File; out?: Blob; error?: string; working?: boolean };
+let nextId = 1;
 
-interface FormatOption {
-  label: string;
-  mime: SupportedFormat;
-  ext: string;
-  description: string;
-}
-
-const FORMATS: FormatOption[] = [
-  { label: "JPEG", mime: "image/jpeg", ext: "jpg", description: "Best for photos" },
-  { label: "PNG", mime: "image/png", ext: "png", description: "Supports transparency" },
-  { label: "WebP", mime: "image/webp", ext: "webp", description: "Modern, smaller files" },
-  { label: "AVIF", mime: "image/avif", ext: "avif", description: "Next-gen format" },
-  { label: "GIF", mime: "image/gif", ext: "gif", description: "Animated or static" },
-  { label: "BMP", mime: "image/bmp", ext: "bmp", description: "Uncompressed" },
-  { label: "ICO", mime: "image/x-icon", ext: "ico", description: "Favicon format" },
-  { label: "TIFF", mime: "image/tiff", ext: "tiff", description: "High quality archival" },
+const TARGETS: { value: Target; label: string; ext: string }[] = [
+  { value: "image/jpeg", label: "JPG", ext: "jpg" },
+  { value: "image/png", label: "PNG", ext: "png" },
+  { value: "image/webp", label: "WebP", ext: "webp" },
+  { value: "image/avif", label: "AVIF", ext: "avif" },
+  { value: "image/bmp", label: "BMP", ext: "bmp" },
+  { value: "image/x-icon", label: "ICO", ext: "ico" },
 ];
 
-interface ConvertedFile {
-  file: File;
-  status: "pending" | "success" | "error";
-  blob?: Blob;
-  error?: string;
+function encodeBmp(c: HTMLCanvasElement): Blob {
+  const { width: w, height: h } = c;
+  const data = c.getContext("2d")!.getImageData(0, 0, w, h).data;
+  const row = Math.ceil((w * 3) / 4) * 4;
+  const buf = new ArrayBuffer(54 + row * h);
+  const v = new DataView(buf);
+  v.setUint16(0, 0x4d42, true);
+  v.setUint32(2, buf.byteLength, true);
+  v.setUint32(10, 54, true);
+  v.setUint32(14, 40, true);
+  v.setInt32(18, w, true);
+  v.setInt32(22, h, true);
+  v.setUint16(26, 1, true);
+  v.setUint16(28, 24, true);
+  v.setUint32(34, row * h, true);
+  for (let y = 0; y < h; y++)
+    for (let x = 0; x < w; x++) {
+      const s = ((h - 1 - y) * w + x) * 4;
+      const d = 54 + y * row + x * 3;
+      v.setUint8(d, data[s + 2]);
+      v.setUint8(d + 1, data[s + 1]);
+      v.setUint8(d + 2, data[s]);
+    }
+  return new Blob([buf], { type: "image/bmp" });
 }
 
-export default function NextImageConverter() {
-  const [files, setFiles] = useState<File[]>([]);
-  const [previews, setPreviews] = useState<string[]>([]);
-  const previewsRef = React.useRef<string[]>([]);
-  const [outputFormat, setOutputFormat] = useState<SupportedFormat>("image/webp");
-  const [quality, setQuality] = useState(85);
-  const [width, setWidth] = useState<number | "">(0);
-  const [height, setHeight] = useState<number | "">(0);
-  const [keepAspect, setKeepAspect] = useState(true);
-  const [rotate, setRotate] = useState(0);
-  const [flipH, setFlipH] = useState(false);
-  const [flipV, setFlipV] = useState(false);
-  const [processing, setProcessing] = useState(false);
-  const [converted, setConverted] = useState<ConvertedFile[]>([]);
-  const [statusMessage, setStatusMessage] = useState(
-    "Upload images to convert. Supports batch processing with quality, resize, and rotation controls."
-  );
-
-  const handleFileSelect = (file: File) => {
-    if (file.type.startsWith("image/")) {
-      setFiles([file]);
-      setStatusMessage(`Selected: ${file.name}`);
-    } else {
-      setStatusMessage("Please select a valid image file.");
-    }
-  };
-
-  const addMoreFiles = (file: File) => {
-    if (file.type.startsWith("image/")) {
-      setFiles((prev) => [...prev, file]);
-    }
-  };
-
-  const removeFile = (_index: number) => {
-    // single-file mode: clear everything
-    previewsRef.current.forEach((u) => {
-      try {
-        URL.revokeObjectURL(u);
-      } catch {}
-    });
-    previewsRef.current = [];
-    setPreviews([]);
-    setFiles([]);
-    setStatusMessage("File removed. Upload a new image to convert.");
-  };
-
-  const clearAll = () => {
-    setFiles([]);
-    setConverted([]);
-    setStatusMessage("Cleared. Upload new images to convert.");
-  };
-
-  function computeSize(
-    imgW: number,
-    imgH: number,
-    targetW: number,
-    targetH: number,
-    keepAspectRatio: boolean
-  ): { w: number; h: number } {
-    if (targetW === 0 && targetH === 0) return { w: imgW, h: imgH };
-    if (keepAspectRatio) {
-      if (targetW === 0) {
-        const ratio = targetH / imgH;
-        return { w: Math.round(imgW * ratio), h: targetH };
-      }
-      if (targetH === 0) {
-        const ratio = targetW / imgW;
-        return { w: targetW, h: Math.round(imgH * ratio) };
-      }
-      const rw = targetW / imgW;
-      const rh = targetH / imgH;
-      const r = Math.min(rw, rh);
-      return { w: Math.round(imgW * r), h: Math.round(imgH * r) };
-    }
-    return {
-      w: targetW === 0 ? imgW : targetW,
-      h: targetH === 0 ? imgH : targetH,
-    };
+async function encodeIco(img: HTMLImageElement): Promise<Blob> {
+  const sizes = [16, 32, 48, 64, 128, 256];
+  const pngs: Uint8Array[] = [];
+  for (const s of sizes) {
+    const [c, ctx] = makeCanvas(s, s);
+    const r = Math.min(s / img.naturalWidth, s / img.naturalHeight);
+    const w = img.naturalWidth * r, h = img.naturalHeight * r;
+    ctx.drawImage(img, (s - w) / 2, (s - h) / 2, w, h);
+    pngs.push(new Uint8Array(await (await canvasToBlob(c)).arrayBuffer()));
   }
+  const head = 6 + 16 * sizes.length;
+  const total = head + pngs.reduce((a, p) => a + p.length, 0);
+  const out = new Uint8Array(total);
+  const v = new DataView(out.buffer);
+  v.setUint16(2, 1, true);
+  v.setUint16(4, sizes.length, true);
+  let off = head;
+  sizes.forEach((s, i) => {
+    const e = 6 + i * 16;
+    v.setUint8(e, s === 256 ? 0 : s);
+    v.setUint8(e + 1, s === 256 ? 0 : s);
+    v.setUint16(e + 4, 1, true);
+    v.setUint16(e + 6, 32, true);
+    v.setUint32(e + 8, pngs[i].length, true);
+    v.setUint32(e + 12, off, true);
+    out.set(pngs[i], off);
+    off += pngs[i].length;
+  });
+  return new Blob([out], { type: "image/x-icon" });
+}
 
-  async function convertSingle(file: File): Promise<Blob | null> {
+export default function ImageFormatConverter() {
+  const [items, setItems] = useState<Item[]>([]);
+  const [target, setTarget] = useState<Target>("image/webp");
+  const [quality, setQuality] = useState(90);
+  const [bg, setBg] = useState("#ffffff");
+  const [scale, setScale] = useState(100);
+  const [busy, setBusy] = useState(false);
+  const [avifOk, setAvifOk] = useState<boolean | null>(null);
+  const [resizeOn, setResizeOn] = useState(false);
+
+  const t = TARGETS.find((x) => x.value === target)!;
+  const lossy = target === "image/jpeg" || target === "image/webp" || target === "image/avif";
+  const opaque = target === "image/jpeg" || target === "image/bmp";
+
+  const convertOne = async (file: File): Promise<Blob> => {
+    const { img, url } = await readImage(file);
     try {
-      const imgBitmap = await createImageBitmap(file);
-      const sourceW = imgBitmap.width;
-      const sourceH = imgBitmap.height;
-
-      const targetW = width === "" ? 0 : width;
-      const targetH = height === "" ? 0 : height;
-      const { w, h } = computeSize(sourceW, sourceH, targetW, targetH, keepAspect);
-
-      const canvas = document.createElement("canvas");
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-
-      if (!ctx) throw new Error("Canvas context not available");
-
-      ctx.save();
-      ctx.translate(w / 2, h / 2);
-      if (rotate !== 0) ctx.rotate((rotate * Math.PI) / 180);
-      const scaleX = flipH ? -1 : 1;
-      const scaleY = flipV ? -1 : 1;
-      ctx.scale(scaleX, scaleY);
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(imgBitmap, -w / 2, -h / 2, w, h);
-      ctx.restore();
-
-      return new Promise<Blob | null>((res, rej) => {
-        canvas.toBlob(
-          (blob) => {
-            if (!blob) return rej(new Error("Blob creation failed"));
-            res(blob);
-          },
-          outputFormat,
-          quality / 100
-        );
-      });
-    } catch (error) {
-      console.error("Conversion error:", error);
-      throw error;
-    }
-  }
-
-  async function processAndDownload() {
-    if (files.length === 0) {
-      setStatusMessage("No files selected. Please upload images first.");
-      return;
-    }
-
-    setProcessing(true);
-    setStatusMessage("Converting images...");
-    const results: ConvertedFile[] = [];
-
-    for (const file of files) {
-      try {
-        const blob = await convertSingle(file);
-        if (blob) {
-          results.push({ file, status: "success", blob });
-        } else {
-          results.push({ file, status: "error", error: "Conversion returned null" });
-        }
-      } catch (error) {
-        results.push({
-          file,
-          status: "error",
-          error: error instanceof Error ? error.message : "Unknown error",
-        });
+      if (target === "image/x-icon") return await encodeIco(img);
+      const k = resizeOn ? scale / 100 : 1;
+      const [c, ctx] = makeCanvas(img.naturalWidth * k, img.naturalHeight * k);
+      if (opaque) {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, c.width, c.height);
       }
+      ctx.drawImage(img, 0, 0, c.width, c.height);
+      if (target === "image/bmp") return encodeBmp(c);
+      const blob = await canvasToBlob(c, target, lossy ? quality / 100 : undefined);
+      if (blob.type !== target) throw new Error(`${t.label} encoding is not supported by this browser`);
+      return blob;
+    } finally {
+      URL.revokeObjectURL(url);
     }
-
-    setConverted(results);
-
-    const successCount = results.filter((r) => r.status === "success").length;
-    const errorCount = results.filter((r) => r.status === "error").length;
-
-    if (successCount > 0) {
-      setStatusMessage(
-        `Converted ${successCount} file(s)${errorCount > 0 ? ` (${errorCount} failed)` : ""}. Click download buttons below.`
-      );
-    } else {
-      setStatusMessage(`Conversion failed for all files. Please try again.`);
-    }
-
-    setProcessing(false);
-  }
-
-  const downloadFile = (result: ConvertedFile) => {
-    if (!result.blob) return;
-
-    const formatOpt = FORMATS.find((f) => f.mime === outputFormat);
-    const ext = formatOpt?.ext || "bin";
-    const name = `${result.file.name.replace(/\.[^.]+$/, "")}.${ext}`;
-
-    const url = URL.createObjectURL(result.blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
   };
 
-  useEffect(() => {
-    // cleanup converted blobs' object URLs if we created any elsewhere
-    return () => {
-      previewsRef.current.forEach((u) => {
-        try {
-          URL.revokeObjectURL(u);
-        } catch {}
-      });
-      previewsRef.current = [];
-    };
-  }, []);
-
-  // Generate preview URLs whenever files change
-  useEffect(() => {
-    // revoke old previews
-    previewsRef.current.forEach((u) => {
+  const run = async () => {
+    setBusy(true);
+    if (target === "image/avif" && avifOk === null) {
+      const [c] = makeCanvas(2, 2);
+      const b = await canvasToBlob(c, "image/avif").catch(() => null);
+      const ok = b?.type === "image/avif";
+      setAvifOk(ok);
+      if (!ok) return setBusy(false);
+    }
+    for (const it of items) {
+      setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, working: true, error: undefined } : x)));
       try {
-        URL.revokeObjectURL(u);
-      } catch {}
-    });
-    const urls = files.map((f) => (f.type.startsWith("image/") ? URL.createObjectURL(f) : ""));
-    previewsRef.current = urls;
-    setPreviews(urls);
+        const out = await convertOne(it.file);
+        setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, out, working: false } : x)));
+      } catch (e) {
+        setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, working: false, error: (e as Error).message || "Failed" } : x)));
+      }
+    }
+    setBusy(false);
+  };
 
-    return () => {
-      urls.forEach((u) => {
-        try {
-          URL.revokeObjectURL(u);
-        } catch {}
-      });
-      previewsRef.current = [];
-    };
-  }, [files]);
-
-  const selectedFormat = FORMATS.find((f) => f.mime === outputFormat);
+  const done = items.filter((i) => i.out);
+  const nameFor = (i: Item) => `${baseName(i.file.name)}.${t.ext}`;
+  const reset = () => setItems((cur) => cur.map((x) => ({ ...x, out: undefined, error: undefined })));
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-50 py-10">
-      <main className="mx-auto flex w-full max-w-6xl flex-col gap-10 px-4 sm:px-6 lg:px-8">
-        <section className="rounded-[2rem] bg-white p-8 shadow-xl ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-700/50">
-          <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-start">
-            <div className="space-y-4">
-              <div className="flex items-center gap-3 text-slate-500 dark:text-slate-400">
-                <ImageIcon className="h-5 w-5 text-indigo-500" />
-                <span className="text-sm font-semibold uppercase tracking-[0.24em]">Image Format Converter</span>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="space-y-4">
+        <ImageDrop multiple onFiles={(fs) => setItems((cur) => [...cur, ...fs.map((file) => ({ id: nextId++, file }))])} hint="JPG, PNG, WebP, GIF, AVIF, BMP, SVG and iPhone HEIC · batch supported" />
+        {items.length > 0 && (
+          <Panel
+            title={`${items.length} file${items.length > 1 ? "s" : ""}`}
+            actions={
+              <div className="flex gap-2">
+                {done.length > 1 && (
+                  <button type="button" className="btn-secondary btn-sm" onClick={async () => {
+                    const JSZip = (await import("jszip")).default;
+                    const z = new JSZip();
+                    done.forEach((i) => z.file(nameFor(i), i.out!));
+                    downloadBlob(await z.generateAsync({ type: "blob" }), `converted-${t.ext}.zip`);
+                  }}><Archive className="h-4 w-4" /> ZIP all</button>
+                )}
+                <button type="button" onClick={() => setItems([])} className="btn-ghost btn-sm"><Trash2 className="h-4 w-4" /> Clear</button>
               </div>
-              <div>
-                <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl">Convert images between multiple formats instantly</h1>
-                <p className="mt-4 max-w-2xl text-slate-600 dark:text-slate-300">
-                  Convert JPG, PNG, WebP, AVIF, GIF, BMP, ICO, and TIFF formats. Adjust quality, resize, rotate, and flip images without quality loss.
-                </p>
-              </div>
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="rounded-3xl bg-slate-50 p-4 text-slate-700 shadow-sm dark:bg-slate-800 dark:text-slate-200">
-                  <p className="text-sm uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">8 formats</p>
-                  <p className="mt-2 text-base">Support for all popular image formats</p>
-                </div>
-                <div className="rounded-3xl bg-slate-50 p-4 text-slate-700 shadow-sm dark:bg-slate-800 dark:text-slate-200">
-                  <p className="text-sm uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">Full control</p>
-                  <p className="mt-2 text-base">Quality, size, rotation, flip options</p>
-                </div>
-              </div>
-            </div>
-            <div className="rounded-[2rem] bg-indigo-600 p-6 text-white shadow-2xl">
-              <div className="flex items-center gap-3 text-sm uppercase tracking-[0.24em]">
-                <Zap className="h-5 w-5" />
-                <span>How it works</span>
-              </div>
-              <ul className="mt-6 space-y-4 text-sm leading-6">
-                <li>1. Upload an image in any format.</li>
-                <li>2. Select output format and adjust settings.</li>
-                <li>3. Convert and download instantly.</li>
-              </ul>
-            </div>
-          </div>
-        </section>
-
-        {files.length === 0 ? (
-          <section className="grid gap-6 lg:grid-cols-[1fr_0.9fr]">
-            <div className="rounded-[2rem] bg-white p-6 shadow-xl ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-700/50">
-              <h2 className="text-xl font-semibold">Upload your image</h2>
-              <p className="mt-2 text-slate-600 dark:text-slate-400">
-                Supports JPG, PNG, WebP, AVIF, GIF, BMP, ICO, TIFF. Max 10MB per file.
-              </p>
-              <div className="mt-6">
-                <ImageDropzone onFileSelect={handleFileSelect} maxSizeMB={10} />
-              </div>
-            </div>
-            <div className="rounded-[2rem] bg-slate-50 p-6 shadow-inner shadow-slate-200/50 dark:bg-slate-900/80 dark:shadow-slate-800/50">
-              <h3 className="text-lg font-semibold">Supported formats</h3>
-              <p className="mt-3 text-slate-600 dark:text-slate-400">
-                Convert your images to any modern format with full quality control.
-              </p>
-              <div className="mt-6 grid grid-cols-2 gap-3">
-                {FORMATS.map((fmt) => (
-                  <div key={fmt.mime} className="text-sm">
-                    <p className="font-semibold text-slate-900 dark:text-slate-50">{fmt.label}</p>
-                    <p className="text-xs text-slate-600 dark:text-slate-400">{fmt.description}</p>
+            }
+          >
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {items.map((it) => (
+                <li key={it.id} className="flex items-center gap-3 py-2.5 text-sm">
+                  <span className="badge shrink-0 uppercase">{it.file.name.split(".").pop()}</span>
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate font-medium text-slate-900 dark:text-white">{it.file.name}</p>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      {formatBytes(it.file.size)}{it.out && <> → {t.label} · <strong>{formatBytes(it.out.size)}</strong></>}
+                      {it.error && <span className="text-rose-600"> · {it.error}</span>}
+                    </p>
                   </div>
-                ))}
-              </div>
-            </div>
-          </section>
-        ) : (
-          <section className="space-y-8">
-            <div className="grid gap-6 lg:grid-cols-2">
-              <div className="rounded-[1.5rem] bg-white p-6 shadow-xl ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-700/50 flex flex-col items-center justify-center">
-                <div className="w-full max-w-2xl">
-                  <div className="flex flex-col items-center gap-4">
-                    <div className="w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-800 shadow-inner">
-                      {previews[0] ? (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img src={previews[0]} alt={files[0]?.name || "preview"} className="w-full h-96 object-contain bg-black/5" />
-                      ) : (
-                        <div className="h-96 flex items-center justify-center p-6">
-                          <ImageIcon className="h-12 w-12 text-indigo-500" />
-                        </div>
-                      )}
-                    </div>
-                    <div className="w-full mt-4 flex items-center justify-between">
-                      <div>
-                        <p className="text-sm font-semibold truncate">{files[0]?.name}</p>
-                        <p className="text-xs text-slate-600 dark:text-slate-400">{files[0] ? `${(files[0].size / 1024 / 1024).toFixed(2)} MB` : ""}</p>
-                      </div>
-                      <div className="flex gap-2">
-                        <button
-                          onClick={() => removeFile(0)}
-                          className="rounded-2xl bg-red-50 px-3 py-2 text-sm font-semibold text-red-600 hover:bg-red-100 dark:bg-red-950 dark:hover:bg-red-900"
-                        >
-                          Remove
-                        </button>
-                        <button
-                          onClick={clearAll}
-                          className="rounded-2xl bg-slate-50 px-3 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-100 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          Clear
-                        </button>
-                      </div>
-                    </div>
-                    <div className="w-full mt-4">
-                      <button
-                        onClick={processAndDownload}
-                        disabled={processing || files.length === 0}
-                        className="inline-flex w-full items-center justify-center gap-2 rounded-3xl bg-indigo-600 px-6 py-4 text-base font-semibold text-white shadow-xl transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-60"
-                      >
-                        {processing ? (
-                          <>
-                            <RefreshCw className="animate-spin" /> Converting...
-                          </>
-                        ) : (
-                          <>
-                            <Zap size={18} /> Convert image
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    <p className="mt-3 text-sm text-slate-600 dark:text-slate-400">{statusMessage}</p>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-[1.5rem] bg-white p-6 shadow-xl ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-700/50">
-                <h3 className="text-lg font-semibold mb-4">Adjust & Export</h3>
-                <div className="space-y-4">
-                  <div>
-                    <label className="block text-sm font-semibold mb-2">Output format</label>
-                    <select
-                      value={outputFormat}
-                      onChange={(e) => setOutputFormat(e.target.value as SupportedFormat)}
-                      className="w-full rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700 bg-white dark:bg-slate-950"
-                    >
-                      {FORMATS.map((f) => (
-                        <option key={f.mime} value={f.mime}>{f.label}</option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold mb-2">Quality: {quality}%</label>
-                    <input type="range" min={1} max={100} value={quality} onChange={(e) => setQuality(Number(e.target.value))} className="w-full" />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <input type="number" min={0} value={width} onChange={(e) => setWidth(e.target.value === "" ? "" : Number(e.target.value))} placeholder="Width (px)" className="rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700 bg-white dark:bg-slate-950" />
-                    <input type="number" min={0} value={height} onChange={(e) => setHeight(e.target.value === "" ? "" : Number(e.target.value))} placeholder="Height (px)" className="rounded-xl border border-slate-300 px-3 py-2 dark:border-slate-700 bg-white dark:bg-slate-950" />
-                  </div>
-
-                  <div className="flex items-center gap-3">
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={keepAspect} onChange={(e) => setKeepAspect(e.target.checked)} className="rounded" />
-                      <span className="text-sm">Keep aspect</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={flipH} onChange={(e) => setFlipH(e.target.checked)} className="rounded" />
-                      <span className="text-sm">Flip H</span>
-                    </label>
-                    <label className="flex items-center gap-2 cursor-pointer">
-                      <input type="checkbox" checked={flipV} onChange={(e) => setFlipV(e.target.checked)} className="rounded" />
-                      <span className="text-sm">Flip V</span>
-                    </label>
-                  </div>
-
-                  <div>
-                    <label className="block text-sm font-semibold mb-2">Rotate: {rotate}°</label>
-                    <input type="range" min={0} max={360} step={15} value={rotate} onChange={(e) => setRotate(Number(e.target.value))} className="w-full" />
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {converted.length > 0 && (
-              <div className="rounded-[2rem] bg-white p-6 shadow-xl ring-1 ring-slate-200/70 dark:bg-slate-900 dark:ring-slate-700/50">
-                <h2 className="text-xl font-semibold mb-6">Conversion results</h2>
-                <div className="grid gap-4">
-                  {converted.map((result, idx) => (
-                    <div
-                      key={idx}
-                      className={`flex items-center justify-between gap-4 rounded-2xl border p-4 ${
-                        result.status === "success"
-                          ? "border-green-200 bg-green-50 dark:border-green-900 dark:bg-green-950"
-                          : "border-red-200 bg-red-50 dark:border-red-900 dark:bg-red-950"
-                      }`}
-                    >
-                      <div>
-                        <p className="font-medium">{result.file.name}</p>
-                        <p className={`text-sm ${
-                          result.status === "success"
-                            ? "text-green-700 dark:text-green-200"
-                            : "text-red-700 dark:text-red-200"
-                        }`}>
-                          {result.status === "success" ? "Converted successfully" : result.error}
-                        </p>
-                      </div>
-                      {result.status === "success" && result.blob && (
-                        <button
-                          onClick={() => downloadFile(result)}
-                          className="inline-flex items-center gap-2 rounded-2xl bg-green-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-green-500"
-                        >
-                          <Download size={16} /> Download
-                        </button>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-          </section>
+                  {it.working && <Loader2 className="h-4 w-4 animate-spin text-brand-500" />}
+                  {it.out && <button type="button" className="btn-secondary btn-sm" onClick={() => downloadBlob(it.out!, nameFor(it))} aria-label={`Download ${nameFor(it)}`}><Download className="h-4 w-4" /></button>}
+                  <button type="button" className="btn-ghost btn-sm" onClick={() => setItems(items.filter((x) => x.id !== it.id))} aria-label={`Remove ${it.file.name}`}><Trash2 className="h-4 w-4" /></button>
+                </li>
+              ))}
+            </ul>
+          </Panel>
         )}
-      </main>
+      </div>
+      <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+        <Panel title="Convert to">
+          <div className="space-y-5">
+            <div className="grid grid-cols-3 gap-2">
+              {TARGETS.map((x) => (
+                <button key={x.value} type="button" onClick={() => { setTarget(x.value); reset(); }} aria-pressed={target === x.value} className={`chip justify-center py-2.5 ${target === x.value ? "chip-active" : ""}`}>{x.label}</button>
+              ))}
+            </div>
+            {lossy && <Slider label="Quality" value={quality} onChange={(v) => { setQuality(v); reset(); }} min={10} max={100} suffix="%" />}
+            {opaque && (
+              <label className="flex items-center justify-between gap-3"><span className="label mb-0">Background for transparent areas</span>
+                <input type="color" value={bg} onChange={(e) => { setBg(e.target.value); reset(); }} className="h-9 w-14 cursor-pointer rounded-lg border border-slate-200 dark:border-slate-700" />
+              </label>
+            )}
+            {target === "image/x-icon" ? (
+              <p className="hint">ICO files contain 16, 32, 48, 64, 128 and 256 px sizes, ready to use as a favicon.</p>
+            ) : (
+              <>
+                <Toggle checked={resizeOn} onChange={(v) => { setResizeOn(v); reset(); }} label="Resize while converting" />
+                {resizeOn && <Slider label="Scale" value={scale} onChange={(v) => { setScale(v); reset(); }} min={5} max={200} suffix="%" />}
+              </>
+            )}
+            <div>
+              <span className="label">Quick pick</span>
+              <Segmented ariaLabel="Presets" value={target} onChange={(v) => { setTarget(v); reset(); }} options={[{ value: "image/jpeg" as Target, label: "HEIC → JPG" }, { value: "image/png" as Target, label: "WebP → PNG" }, { value: "image/webp" as Target, label: "→ WebP" }]} />
+            </div>
+            <button type="button" onClick={run} disabled={!items.length || busy} className="btn-primary w-full">
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />} Convert to {t.label}
+            </button>
+          </div>
+        </Panel>
+        {avifOk === false && target === "image/avif" && <Alert kind="warn">Your browser can&apos;t encode AVIF. Use Chrome or Edge, or pick WebP for similar savings.</Alert>}
+      </div>
     </div>
   );
 }

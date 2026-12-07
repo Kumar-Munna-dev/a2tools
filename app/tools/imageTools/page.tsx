@@ -1,23 +1,9 @@
-import type { Metadata } from 'next';
-import ImageTools from './ImageTools';
-export const metadata: Metadata = {
-  title: {
-    default: 'Image Tools – Compress, Resize, Convert & Edit Images Online',
-    template: '%s | A2Tool',
-  },
-  description:
-    'Free online Image Tools to compress, resize, convert, edit, watermark, and optimize images easily.',
-  keywords: [
-    'image tools',
-    'image compressor',
-    'image resizer',
-    'image converter',
-    'online image editor',
-  ],
-  alternates: {
-    canonical: 'https://a2tool.com/tools/imageTools/',
-  },
-};
-export default function  Page() {
-  return  <ImageTools />;
+import CategoryPage from "@/app/components/CategoryPage";
+import { CATEGORIES } from "@/app/data/tools";
+import { categoryMetadata } from "@/app/utils/seo";
+
+export const metadata = categoryMetadata(CATEGORIES.image);
+
+export default function Page() {
+  return <CategoryPage category="image" />;
 }

@@ -1,121 +1,62 @@
-import { ArrowRight, Mail, MapPin, Phone } from "lucide-react";
+import { Mail, Phone, MapPin, Clock } from "lucide-react";
+import StaticPage from "@/app/components/StaticPage";
+import { SITE } from "@/app/data/tools";
+import { pageMetadata } from "@/app/utils/seo";
+import ContactForm from "./ContactForm";
 
-export const metadata = {
-  title: "Contact | A2Tool",
-  description:
-    "Contact A2Tool for support, feedback, or questions about browser-based PDF, image, and text tools.",
-};
+export const metadata = pageMetadata({
+  title: "Contact A2Tool – Support, Feedback & Tool Requests",
+  description: "Get in touch with A2Tool for help with a tool, to report a bug or to suggest a new free online tool. We usually reply within 1–2 working days.",
+  path: "/contact",
+});
 
-export const dynamic = "force-static";
+const DETAILS = [
+  { icon: Mail, label: "Email", value: SITE.email, href: `mailto:${SITE.email}` },
+  { icon: Phone, label: "Phone", value: "+91 85442 21279", href: "tel:+918544221279" },
+  { icon: MapPin, label: "Location", value: "India" },
+  { icon: Clock, label: "Response time", value: "Usually within 1–2 working days" },
+];
 
 export default function ContactPage() {
   return (
-    <main className="bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 min-h-screen">
-      <section className="container mx-auto px-6 py-16 max-w-5xl">
-        <div className="space-y-5">
-          <p className="text-sm uppercase tracking-[0.3em] text-slate-500 dark:text-slate-400">
-            Contact A2Tool
-          </p>
-          <h1 className="text-4xl font-bold">We're here to help.</h1>
-          <p className="max-w-3xl text-lg leading-8 text-slate-700 dark:text-slate-300">
-            Send us a message with your questions about tools, privacy, or how A2Tool works. We reply as soon as possible.
-          </p>
-        </div>
-
-        <div className="mt-12 grid gap-8 lg:grid-cols-2">
-          <div className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-2xl font-bold mb-6">Contact details</h2>
-            <div className="space-y-4">
-              {[
-                {
-                  icon: <Mail className="w-5 h-5" />,
-                  label: "Email",
-                  value: "a2tool@zohomail.in",
-                  href: "mailto:a2tool@zohomail.in",
-                },
-                {
-                  icon: <Phone className="w-5 h-5" />,
-                  label: "Phone",
-                  value: "+91 85442 21279",
-                  href: "tel:+918544221279",
-                },
-                {
-                  icon: <MapPin className="w-5 h-5" />,
-                  label: "Location",
-                  value: "India",
-                  href: "#",
-                },
-              ].map((item, index) => (
-                <a
-                  key={index}
-                  href={item.href}
-                  className="flex items-start gap-4 rounded-3xl border border-slate-200 bg-slate-50 p-4 transition hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:hover:bg-slate-800"
-                >
-                  <div className="mt-1 rounded-2xl bg-slate-100 p-3 text-slate-900 dark:bg-slate-800 dark:text-white">
-                    {item.icon}
-                  </div>
-                  <div>
-                    <p className="text-sm text-slate-500 dark:text-slate-400">{item.label}</p>
-                    <p className="font-semibold">{item.value}</p>
-                  </div>
-                </a>
-              ))}
-            </div>
-          </div>
-
-          <form className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="text-2xl font-bold mb-6">Send a message</h2>
-
-            <div className="grid gap-4 md:grid-cols-2">
-              <input
-                type="text"
-                placeholder="Your name"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                required
-              />
-              <input
-                type="email"
-                placeholder="Your email"
-                className="w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-                required
-              />
-            </div>
-
-            <input
-              type="text"
-              placeholder="Subject"
-              className="mt-4 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              required
-            />
-
-            <textarea
-              rows={5}
-              placeholder="Message"
-              className="mt-4 w-full rounded-2xl border border-slate-200 bg-white px-4 py-3 text-slate-900 outline-none transition focus:border-slate-900 focus:ring-2 focus:ring-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
-              required
-            />
-
-            <button
-              type="submit"
-              className="mt-6 w-full rounded-full bg-slate-900 px-6 py-3 text-white transition hover:bg-slate-800"
-            >
-              Send message
-            </button>
-            <p className="mt-4 text-sm text-slate-500 dark:text-slate-400">
-              This form is a frontend demo and does not send email automatically.
-            </p>
-          </form>
-        </div>
-
-        <div className="mt-16 text-center">
-          <a
-            href="/tools"
-            className="inline-flex items-center gap-2 text-slate-900 dark:text-slate-100 font-semibold hover:underline"
-          >
-            Browse tools <ArrowRight className="w-4 h-4" />
-          </a>
-        </div>
-      </section>
-    </main>
+    <StaticPage
+      eyebrow="Contact"
+      crumb="Contact"
+      path="/contact"
+      title="We'd love to hear from you"
+      intro={<p>Questions, bug reports, or an idea for a new tool? Send us a message and we&apos;ll get back to you.</p>}
+    >
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+        <section aria-labelledby="details" className="card p-6">
+          <h2 id="details" className="text-xl font-bold text-slate-900 dark:text-white">Contact details</h2>
+          <ul className="mt-5 space-y-3">
+            {DETAILS.map((d) => {
+              const inner = (
+                <>
+                  <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-500/10 dark:text-brand-400"><d.icon className="h-5 w-5" /></span>
+                  <span className="min-w-0">
+                    <span className="block text-xs text-slate-500 dark:text-slate-400">{d.label}</span>
+                    <span className="block truncate font-semibold text-slate-900 dark:text-white">{d.value}</span>
+                  </span>
+                </>
+              );
+              return (
+                <li key={d.label}>
+                  {d.href ? (
+                    <a href={d.href} className="flex items-center gap-3 rounded-xl p-2 transition hover:bg-slate-50 dark:hover:bg-slate-800/60">{inner}</a>
+                  ) : (
+                    <div className="flex items-center gap-3 p-2">{inner}</div>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <section aria-labelledby="message" className="card p-6">
+          <h2 id="message" className="text-xl font-bold text-slate-900 dark:text-white">Send a message</h2>
+          <div className="mt-5"><ContactForm email={SITE.email} /></div>
+        </section>
+      </div>
+    </StaticPage>
   );
 }

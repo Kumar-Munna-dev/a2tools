@@ -1,153 +1,157 @@
 "use client";
-import React, { useState } from "react";
-import ToolLayout from "@/app/components/ToolLayout";
-import { calculateAge } from "@/app/utils/calculators";
-import { Copy, Calculator, Trash2 } from "lucide-react";
-import RelatedTools from "@/app/components/RelatedTools";
+
+import { useEffect, useMemo, useState } from "react";
+import { Cake, CalendarHeart } from "lucide-react";
+import { Panel, Stat } from "@/app/components/ui/tool-ui";
+
+const DAY = 86400000;
+const pad = (n: number) => String(n).padStart(2, "0");
+const toInput = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+/** Parse "yyyy-mm-dd" as a LOCAL date (new Date("yyyy-mm-dd") is UTC and can be off by a day). */
+const parse = (s: string) => {
+  const [y, m, d] = s.split("-").map(Number);
+  if (!y || !m || !d) return null;
+  const dt = new Date(y, m - 1, d);
+  return isNaN(dt.getTime()) ? null : dt;
+};
+const daysInMonth = (y: number, m: number) => new Date(y, m + 1, 0).getDate();
+
+const ZODIAC: [string, number, number][] = [
+  ["Capricorn ♑", 1, 19], ["Aquarius ♒", 2, 18], ["Pisces ♓", 3, 20], ["Aries ♈", 4, 19], ["Taurus ♉", 5, 20], ["Gemini ♊", 6, 20],
+  ["Cancer ♋", 7, 22], ["Leo ♌", 8, 22], ["Virgo ♍", 9, 22], ["Libra ♎", 10, 22], ["Scorpio ♏", 11, 21], ["Sagittarius ♐", 12, 21], ["Capricorn ♑", 12, 31],
+];
+const zodiac = (d: Date) => {
+  const m = d.getMonth() + 1;
+  const day = d.getDate();
+  return ZODIAC.find(([, zm, zd]) => m < zm || (m === zm && day <= zd))![0];
+};
+const CHINESE = ["Rat", "Ox", "Tiger", "Rabbit", "Dragon", "Snake", "Horse", "Goat", "Monkey", "Rooster", "Dog", "Pig"];
+
+function diff(from: Date, to: Date) {
+  let y = to.getFullYear() - from.getFullYear();
+  let m = to.getMonth() - from.getMonth();
+  let d = to.getDate() - from.getDate();
+  if (d < 0) {
+    m--;
+    d += daysInMonth(to.getFullYear(), to.getMonth() - 1);
+  }
+  if (m < 0) {
+    y--;
+    m += 12;
+  }
+  return { y, m, d };
+}
 
 export default function AgeCalculator() {
   const [dob, setDob] = useState("");
-  const [toDate, setToDate] = useState("");
-  const [result, setResult] = useState<ReturnType<typeof calculateAge> & { error?: string; calculatedAt?: string } | null>(null);
+  const [on, setOn] = useState("");
 
-  const handleCalculate = () => {
-    if (!dob) {
-      setResult({ error: "Please enter your Date of Birth." } as any);
-      return;
-    }
+  useEffect(() => setOn(toInput(new Date())), []);
 
-    const b = new Date(dob);
-    if (isNaN(b.getTime())) return setResult({ error: "Invalid birth date" } as any);
+  const r = useMemo(() => {
+    const b = parse(dob);
+    const t = parse(on);
+    if (!b || !t) return null;
+    if (b > t) return { error: "The date of birth must be before the ‘age on’ date." as const };
+    const { y, m, d } = diff(b, t);
+    const totalDays = Math.round((t.getTime() - b.getTime()) / DAY);
+    let next = new Date(t.getFullYear(), b.getMonth(), b.getDate());
+    if (next.getMonth() !== b.getMonth()) next = new Date(t.getFullYear(), 2, 1); // Feb 29 → Mar 1
+    if (next < t) next = new Date(t.getFullYear() + 1, b.getMonth(), b.getDate());
+    const toNext = Math.round((next.getTime() - t.getTime()) / DAY);
+    const nd = diff(t, next);
+    return {
+      y, m, d, totalDays,
+      totalMonths: y * 12 + m,
+      totalWeeks: Math.floor(totalDays / 7),
+      totalHours: totalDays * 24,
+      totalMinutes: totalDays * 1440,
+      bornOn: b.toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" }),
+      next, toNext, nd,
+      nextAge: next.getFullYear() - b.getFullYear(),
+      nextDay: next.toLocaleDateString(undefined, { weekday: "long" }),
+      zodiac: zodiac(b),
+      chinese: CHINESE[(((b.getFullYear() - 4) % 12) + 12) % 12],
+      isBirthday: toNext === 0,
+    };
+  }, [dob, on]);
 
-    const now = toDate ? new Date(toDate) : new Date();
-    if (isNaN(now.getTime())) return setResult({ error: "Invalid target date" } as any);
-
-    if (now < b) return setResult({ error: "Target date must be after birth date" } as any);
-
-    const data = calculateAge(b, now);
-    if (!data) return setResult({ error: "Could not calculate age" } as any);
-
-    setResult({ ...data, calculatedAt: new Date().toLocaleTimeString() } as any);
-  };
-
-  const handleClear = () => {
-    setDob("");
-    setToDate("");
-    setResult(null);
-  };
-
-  const copyResult = async () => {
-    if (!result || result.error) return;
-    const text = `Age: ${result.years} years, ${result.months} months, ${result.days} days\nTotal days: ${result.totalDays}\nTotal months: ${result.totalMonths}\nWeeks lived: ${result.weeks}\nNext birthday: ${result.nextBirthday} (in ${result.daysToNext} days)`;
-    try {
-      await navigator.clipboard.writeText(text);
-      alert("Copied!");
-    } catch {
-      alert("Unable to copy");
-    }
-  };
+  // "today" is only known in the browser; pages are pre-rendered at build time
+  const [today, setToday] = useState("");
+  useEffect(() => setToday(toInput(new Date())), []);
 
   return (
-    <ToolLayout 
-      title="Age Calculator" 
-      description="Find your exact age in years, months, and days instantly." 
-      toolType="Calculator"
-      categoryPath="/tools/calculatorTools"
-      categoryName="Calculator Tools"
-      howToUse={["Select your Date of Birth.","Select the target date (defaults to today).","Click calculate to see your exact age in years, months, and days."]}
-      features={["Precise calculation down to days","Compares any two dates in history","Instant client-side calculation"]}
-      faqs={[{"question":"Is this age calculator accurate?","answer":"Yes, it accounts for leap years and varying month lengths to give an exact chronological age."},{"question":"Can I check my age on a specific future date?","answer":"Absolutely. Just change the 'To Date' to any future date."}]}
-    >
-      <div className="flex flex-col lg:flex-row gap-10">
-        <div className="flex-1 flex flex-col gap-6">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-2xl shadow-sm">
-            {/* Inputs */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Date of Birth</label>
-                <input
-                  type="date"
-                  value={dob}
-                  onChange={(e) => setDob(e.target.value)}
-                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">To Date (Optional)</label>
-                <input
-                  type="date"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                />
-              </div>
-            </div>
-            
-            <div className="flex flex-col sm:flex-row gap-4">
-              <button
-                onClick={handleCalculate}
-                className="flex-1 flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-lg transition-transform active:scale-95 shadow-sm"
-              >
-                <Calculator size={20} />
-                Calculate Age
-              </button>
-              <button
-                onClick={handleClear}
-                className="w-full sm:w-1/3 flex items-center justify-center gap-2 py-3 px-6 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-medium transition-transform active:scale-95 border border-slate-200 dark:border-slate-700"
-              >
-                <Trash2 size={18} />
-                Reset
-              </button>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <Panel title="Dates">
+        <div className="space-y-5">
+          <div>
+            <label htmlFor="dob" className="label">Date of birth</label>
+            <input id="dob" type="date" value={dob} max={today || undefined} onChange={(e) => setDob(e.target.value)} className="input text-base" />
+          </div>
+          <div>
+            <label htmlFor="on" className="label">Age on</label>
+            <input id="on" type="date" value={on} onChange={(e) => setOn(e.target.value)} className="input text-base" />
+            <div className="mt-2 flex gap-2">
+              <button type="button" className="chip" onClick={() => setOn(today)}>Today</button>
+              <button type="button" className="chip" onClick={() => setOn(`${new Date().getFullYear()}-12-31`)}>End of this year</button>
             </div>
           </div>
-
-          {/* Result */}
-          {result && (
-            <div className="p-6 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm bg-white dark:bg-slate-900 overflow-hidden">
-              {result.error ? (
-                <div className="text-red-500 font-medium text-center p-4 bg-red-50 dark:bg-red-900/20 rounded-xl">{result.error}</div>
-              ) : (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-                  <div className="flex flex-col justify-center text-center md:text-left">
-                    <h2 className="text-sm font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-2">Exact Age</h2>
-                    <div className="text-4xl font-bold text-indigo-600 dark:text-indigo-400">
-                      {result.years} <span className="text-lg font-medium text-slate-600 dark:text-slate-300 mr-2">yrs</span>
-                      {result.months} <span className="text-lg font-medium text-slate-600 dark:text-slate-300 mr-2">mos</span>
-                      {result.days} <span className="text-lg font-medium text-slate-600 dark:text-slate-300">days</span>
-                    </div>
-                    <div className="mt-4 text-xs font-mono text-slate-500 dark:text-slate-500">
-                      Calculated at: {result.calculatedAt}
-                    </div>
-                  </div>
-                  
-                  <div className="bg-slate-50 dark:bg-slate-800/50 p-5 rounded-xl border border-slate-100 dark:border-slate-800">
-                    <h3 className="text-sm font-semibold text-slate-800 dark:text-slate-200 mb-3 border-b border-slate-200 dark:border-slate-700 pb-2">More Details</h3>
-                    <ul className="text-sm text-slate-600 dark:text-slate-400 space-y-3">
-                      <li className="flex justify-between border-b border-slate-200/50 dark:border-slate-700/50 pb-1"><span>Total days lived:</span> <span className="font-medium text-slate-900 dark:text-slate-200">{result.totalDays}</span></li>
-                      <li className="flex justify-between border-b border-slate-200/50 dark:border-slate-700/50 pb-1"><span>Total months:</span> <span className="font-medium text-slate-900 dark:text-slate-200">{result.totalMonths}</span></li>
-                      <li className="flex justify-between border-b border-slate-200/50 dark:border-slate-700/50 pb-1"><span>Weeks lived:</span> <span className="font-medium text-slate-900 dark:text-slate-200">{result.weeks}</span></li>
-                      <li className="flex justify-between border-b border-slate-200/50 dark:border-slate-700/50 pb-1"><span>Next birthday:</span> <span className="font-medium text-slate-900 dark:text-slate-200">{result.nextBirthday?.toString()}</span></li>
-                      <li className="flex justify-between pt-1"><span>Days to next:</span> <span className="font-medium text-indigo-600 dark:text-indigo-400">{result.daysToNext} days</span></li>
-                    </ul>
-                    <button 
-                      onClick={copyResult} 
-                      className="mt-5 w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-sm font-medium transition shadow-sm active:scale-95"
-                    >
-                      <Copy size={16} />
-                      Copy Details
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
-        
-        <aside className="w-full lg:w-80 flex-shrink-0">
-          <RelatedTools currentTool="Calculator" />
-        </aside>
+      </Panel>
+
+      <div className="space-y-6">
+        {!r && (
+          <Panel>
+            <div className="flex flex-col items-center py-10 text-center">
+              <Cake className="h-12 w-12 text-brand-400" aria-hidden="true" />
+              <p className="mt-3 text-slate-600 dark:text-slate-400">Enter your date of birth to see your exact age.</p>
+            </div>
+          </Panel>
+        )}
+        {r && "error" in r && (
+          <Panel><p className="text-sm text-rose-600 dark:text-rose-400">{r.error}</p></Panel>
+        )}
+        {r && !("error" in r) && (
+          <>
+            <div className="rounded-2xl bg-gradient-to-br from-brand-600 to-violet-600 p-6 text-white shadow-xl shadow-brand-600/20">
+              <p className="text-sm font-medium text-brand-100">Your age</p>
+              <p className="mt-1 text-3xl font-extrabold sm:text-4xl">
+                {r.y} <span className="text-lg font-semibold text-brand-100">years</span> {r.m}{" "}
+                <span className="text-lg font-semibold text-brand-100">months</span> {r.d}{" "}
+                <span className="text-lg font-semibold text-brand-100">days</span>
+              </p>
+              <p className="mt-2 text-sm text-brand-100">Born on a {r.bornOn}</p>
+            </div>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+              <Stat label="Total months" value={r.totalMonths.toLocaleString()} />
+              <Stat label="Total weeks" value={r.totalWeeks.toLocaleString()} />
+              <Stat label="Total days" value={r.totalDays.toLocaleString()} />
+              <Stat label="Total hours" value={r.totalHours.toLocaleString()} />
+              <Stat label="Total minutes" value={r.totalMinutes.toLocaleString()} />
+              <Stat label="Zodiac / Chinese" value={<span className="text-lg">{r.zodiac}</span>} sub={`Year of the ${r.chinese}`} />
+            </div>
+            <Panel>
+              <div className="flex items-center gap-4">
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-pink-100 text-pink-600 dark:bg-pink-500/15 dark:text-pink-300">
+                  <CalendarHeart className="h-6 w-6" aria-hidden="true" />
+                </span>
+                {r.isBirthday ? (
+                  <p className="text-lg font-bold text-slate-900 dark:text-white">🎉 Happy birthday! You turn {r.nextAge} today.</p>
+                ) : (
+                  <div>
+                    <p className="font-semibold text-slate-900 dark:text-white">
+                      Next birthday in {r.nd.m ? `${r.nd.m} months ` : ""}{r.nd.d} days ({r.toNext} days)
+                    </p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">
+                      You&apos;ll turn {r.nextAge} on a {r.nextDay}, {r.next.toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" })}.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </Panel>
+          </>
+        )}
       </div>
-    </ToolLayout>
+    </div>
   );
 }

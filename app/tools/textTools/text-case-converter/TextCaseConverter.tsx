@@ -1,92 +1,115 @@
- "use client";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
-import { useState } from "react";
+"use client";
 
+import { useState } from "react";
+import { Trash2, Download, Undo2 } from "lucide-react";
+import { CopyButton, Panel, downloadText } from "@/app/components/ui/tool-ui";
+
+const words = (s: string) =>
+  s
+    .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+    .split(/[^\p{L}\p{N}]+/u)
+    .filter(Boolean);
+
+const SMALL = new Set("a an and as at but by for in nor of on or per the to vs via".split(" "));
+const cap = (w: string) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase();
+
+const CASES: { id: string; label: string; fn: (s: string) => string }[] = [
+  { id: "upper", label: "UPPERCASE", fn: (s) => s.toUpperCase() },
+  { id: "lower", label: "lowercase", fn: (s) => s.toLowerCase() },
+  {
+    id: "sentence",
+    label: "Sentence case",
+    fn: (s) => s.toLowerCase().replace(/(^\s*\p{L}|[.!?]\s+\p{L})/gu, (m) => m.toUpperCase()),
+  },
+  {
+    id: "title",
+    label: "Title Case",
+    fn: (s) =>
+      s.toLowerCase().replace(/[\p{L}\p{N}'’]+/gu, (w, offset: number) =>
+        offset > 0 && SMALL.has(w) ? w : cap(w)
+      ),
+  },
+  { id: "capital", label: "Capitalize Each Word", fn: (s) => s.toLowerCase().replace(/(^|\s)(\p{L})/gu, (m) => m.toUpperCase()) },
+  { id: "alt", label: "aLtErNaTiNg", fn: (s) => { let i = 0; return [...s].map((c) => (/\p{L}/u.test(c) ? (i++ % 2 ? c.toUpperCase() : c.toLowerCase()) : c)).join(""); } },
+  { id: "inverse", label: "iNVERSE cASE", fn: (s) => [...s].map((c) => (c === c.toUpperCase() ? c.toLowerCase() : c.toUpperCase())).join("") },
+  { id: "camel", label: "camelCase", fn: (s) => s.split("\n").map((l) => words(l).map((w, i) => (i ? cap(w) : w.toLowerCase())).join("")).join("\n") },
+  { id: "pascal", label: "PascalCase", fn: (s) => s.split("\n").map((l) => words(l).map(cap).join("")).join("\n") },
+  { id: "snake", label: "snake_case", fn: (s) => s.split("\n").map((l) => words(l).map((w) => w.toLowerCase()).join("_")).join("\n") },
+  { id: "constant", label: "CONSTANT_CASE", fn: (s) => s.split("\n").map((l) => words(l).map((w) => w.toUpperCase()).join("_")).join("\n") },
+  { id: "kebab", label: "kebab-case", fn: (s) => s.split("\n").map((l) => words(l).map((w) => w.toLowerCase()).join("-")).join("\n") },
+  { id: "dot", label: "dot.case", fn: (s) => s.split("\n").map((l) => words(l).map((w) => w.toLowerCase()).join(".")).join("\n") },
+];
 
 export default function TextCaseConverter() {
-    const [text, setText] = useState("");
+  const [text, setText] = useState("");
+  const [history, setHistory] = useState<string[]>([]);
+  const [last, setLast] = useState<string | null>(null);
 
-    const toUpper = () => setText(text.toUpperCase());
-    const toLower = () => setText(text.toLowerCase());
-    const toCapitalize = () =>
-        setText(
-            text.replace(/\b\w/g, (char) => char.toUpperCase())
-        );
-    const toSentence = () =>
-        setText(
-            text
-                .toLowerCase()
-                .replace(/(^\s*\w|[\.\!\?]\s*\w)/g, (char) => char.toUpperCase())
-        );
-    const toAlternate = () =>
-        setText(
-            text
-                .split("")
-                .map((c, i) => (i % 2 === 0 ? c.toUpperCase() : c.toLowerCase()))
-                .join("")
-        );
+  const apply = (id: string) => {
+    const c = CASES.find((x) => x.id === id)!;
+    setHistory((h) => [...h.slice(-19), text]);
+    setText(c.fn(text));
+    setLast(id);
+  };
 
-    return (
-        <>
-            <div className="flex flex-col sm:flex-row  gap-20">
-                
-                               {/* Here Moblie card */}
-                <div className="w-max order-2 flex items-center justify-center sm:order-1" >
-                    <RelatedTools currentTool="Text" />
-                </div>
-                
-                <div className=" order-1 min-h-screen flex flex-col items-center justify-start p-6 sm:order-2">
+  const undo = () => {
+    setHistory((h) => {
+      if (!h.length) return h;
+      setText(h[h.length - 1]);
+      return h.slice(0, -1);
+    });
+    setLast(null);
+  };
 
-                    <div className="  w-full max-w-2xl dark:bg-slate-950 shadow-lg rounded-2xl p-6">
-                        <h1 className="text-3xl font-bold text-center mb-6">Text Case Converter – Change Text Case Instantly</h1>
+  const wordCount = text.trim() ? text.trim().split(/\s+/).length : 0;
 
-                        <textarea
-                            value={text}
-                            onChange={(e) => setText(e.target.value)}
-                            placeholder="Enter your text here..."
-                            className="w-full h-40 p-3 border rounded-xl focus:outline-none focus:ring-2 focus:ring-blue-500"
-                        />
+  return (
+    <div className="space-y-6">
+      <Panel title="Choose a case">
+        <div className="flex flex-wrap gap-2">
+          {CASES.map((c) => (
+            <button
+              key={c.id}
+              type="button"
+              onClick={() => apply(c.id)}
+              disabled={!text}
+              className={`chip ${last === c.id ? "chip-active" : ""} disabled:opacity-50`}
+            >
+              {c.label}
+            </button>
+          ))}
+        </div>
+      </Panel>
 
-                        <div className="grid grid-cols-2 sm:grid-cols-2 md:grid-cols-3 gap-3 mt-5">
-                            <button onClick={toUpper} className="p-2 bg-blue-500 text-white rounded-xl shadow">UPPERCASE</button>
-                            <button onClick={toLower} className="p-2 bg-blue-500 text-white rounded-xl shadow">lowercase</button>
-                            <button onClick={toCapitalize} className="p-2 bg-blue-500 text-white rounded-xl shadow">Capitalize</button>
-                            <button onClick={toSentence} className="p-2 bg-blue-500 text-white rounded-xl shadow">Sentence Case</button>
-                            <button onClick={toAlternate} className="p-2 bg-blue-500 text-white rounded-xl shadow">aLtErNaTe</button>
-                            <button onClick={() => setText("")} className="p-2 bg-red-500 text-white rounded-xl shadow">Clear</button>
-                        </div>
-                    </div>
-                    <div className="mt-6">
-                        <InfoDropdown
-                            title="Free Online Text Case Converter – Uppercase, Lowercase, Sentence Case & Moree"
-                            content="Our Free Online Text Case Converter makes text formatting effortless. Convert any text into UPPERCASE, lowercase, Sentence case, Title Case, and more with a single click. Whether you're a writer, student, developer, or social media creator, this tool helps you save time and maintain perfect formatting. No downloads, no signup—just paste text and convert instantly."
-                        />
-                        <InfoDropdown
-                            title="Best Text Case Converter Tool for Writers & Developers"
-                            content="Looking for a fast and accurate way to fix text formatting? This Text Case Converter Tool is ideal for bloggers, students, coders, and content creators. Quickly change between different letter cases like uppercase, lowercase, capitalized, alternating case, and sentence case. It helps improve readability, remove formatting mistakes, and make your content look professional."
-                        />
-                        <InfoDropdown
-                            title="Convert Text Instantly – Uppercase, Lowercase, Capitalize & More"
-                            content="Instantly convert your text with our easy and powerful Text Case Converter. From UPPERCASE to lowercase, from capitalize each word to proper sentence case, this tool supports multiple transformations to suit your needs. It's simple, fast, mobile-friendly, and works directly from your browser."
-                        />
-                        <InfoDropdown
-                            title=" Online Letter Case Converter for Perfect Text Formatting"
-                            content="Formatting text manually can be time-consuming. That’s why our Online Letter Case Converter helps you transform text in seconds. Just enter your content and choose the desired case style—uppercase, lowercase, or title case. This tool ensures accurate results, making it ideal for emails, articles, coding, and everyday writing tasks."
-
-                        />
-                        <InfoDropdown
-                            title="Ultimate Text Case Tool – Fix Your Text with One Click"
-                            content="This Ultimate Text Case Tool is designed to simplify your editing workflow. Change text to any case style instantly—Sentence case, Title Case, UPPERCASE, lowercase, or aLtErNaTe case. It’s perfect for professionals and students who need clean, readable, and polished text quickly."
-                        />
-                    </div>
-                </div>
-
- 
-
-            </div>
-
-        </>
-
-    );
+      <Panel
+        title="Text"
+        actions={
+          <>
+            <button type="button" onClick={undo} disabled={!history.length} className="btn-secondary btn-sm">
+              <Undo2 className="h-4 w-4" /> Undo
+            </button>
+            <CopyButton text={text} size="sm" />
+            <button type="button" onClick={() => downloadText(text, "converted-text.txt")} disabled={!text} className="btn-secondary btn-sm">
+              <Download className="h-4 w-4" /> .txt
+            </button>
+            <button type="button" onClick={() => { setText(""); setHistory([]); setLast(null); }} disabled={!text} className="btn-ghost btn-sm text-rose-600 dark:text-rose-400">
+              <Trash2 className="h-4 w-4" /> Clear
+            </button>
+          </>
+        }
+      >
+        <label htmlFor="case-text" className="sr-only">Text to convert</label>
+        <textarea
+          id="case-text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Type or paste your text, then pick a case above…"
+          className="input min-h-[300px] resize-y font-sans text-base leading-relaxed"
+        />
+        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+          {text.length.toLocaleString()} characters · {wordCount.toLocaleString()} words · {text ? text.split("\n").length : 0} lines
+        </p>
+      </Panel>
+    </div>
+  );
 }

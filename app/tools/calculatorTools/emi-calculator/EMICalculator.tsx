@@ -1,182 +1,192 @@
 "use client";
-import React, { useState } from "react";
-import { motion } from "framer-motion";
-import RelatedTools from "@/app/components/RelatedTools";
-import ToolSEO from "@/app/components/ToolSEO";
-import { calculateEMI, formatCurrency } from "@/app/utils/calculators";
+
+import { useMemo, useState } from "react";
+import { Download } from "lucide-react";
+import dynamic from "next/dynamic";
+import { Panel, Segmented, Slider, Stat, downloadText } from "@/app/components/ui/tool-ui";
+import { CurrencySelect, NumberField, money, num, type CurrencyCode } from "../shared";
+
+const ChartLoading = () => <div className="h-full w-full animate-pulse rounded-xl bg-slate-100 dark:bg-slate-800/60" aria-hidden="true" />;
+const EMIChart = dynamic(() => import("./EMIChart"), { ssr: false, loading: ChartLoading });
+
+type Row = { period: number; opening: number; principal: number; interest: number; closing: number };
+
+function schedule(P: number, annualRate: number, n: number, extra: number) {
+  const r = annualRate / 12 / 100;
+  const emi = r === 0 ? P / n : (P * r * Math.pow(1 + r, n)) / (Math.pow(1 + r, n) - 1);
+  const rows: Row[] = [];
+  let bal = P;
+  for (let m = 1; m <= n && bal > 0.005; m++) {
+    const interest = bal * r;
+    let principal = Math.min(bal, emi - interest + extra);
+    if (principal < 0) principal = 0;
+    rows.push({ period: m, opening: bal, principal, interest, closing: bal - principal });
+    bal -= principal;
+  }
+  const totalInterest = rows.reduce((a, x) => a + x.interest, 0);
+  return { emi, rows, totalInterest, total: P + totalInterest, months: rows.length };
+}
 
 export default function EMICalculator() {
-  const [principal, setPrincipal] = useState("");
-  const [rate, setRate] = useState("");
-  const [months, setMonths] = useState("");
+  const [amount, setAmount] = useState("2500000");
+  const [rate, setRate] = useState("8.5");
+  const [tenure, setTenure] = useState("20");
+  const [unit, setUnit] = useState<"years" | "months">("years");
+  const [extra, setExtra] = useState("0");
+  const [currency, setCurrency] = useState<CurrencyCode>("INR");
+  const [view, setView] = useState<"yearly" | "monthly">("yearly");
 
-  const [result, setResult] = useState<ReturnType<typeof calculateEMI> | { error: string } | null>(null);
+  const P = num(amount);
+  const R = num(rate);
+  const N = Math.round(num(tenure) * (unit === "years" ? 12 : 1));
+  const X = Math.max(0, num(extra) || 0);
+  const valid = P > 0 && R >= 0 && R <= 50 && N > 0 && N <= 600;
 
-  const handleCalculate = () => {
-    const p = parseFloat(principal);
-    const r = parseFloat(rate);
-    const m = parseFloat(months);
+  const base = useMemo(() => (valid ? schedule(P, R, N, 0) : null), [valid, P, R, N]);
+  const res = useMemo(() => (valid ? schedule(P, R, N, X) : null), [valid, P, R, N, X]);
 
-    if (isNaN(p) || isNaN(r) || isNaN(m) || p <= 0 || m <= 0 || r < 0) {
-      return setResult({ error: "Please enter valid positive values." });
-    }
+  const yearly = useMemo(() => {
+    if (!res) return [];
+    const out: Row[] = [];
+    res.rows.forEach((row) => {
+      const y = Math.ceil(row.period / 12);
+      const cur = out[y - 1];
+      if (!cur) out.push({ period: y, opening: row.opening, principal: row.principal, interest: row.interest, closing: row.closing });
+      else {
+        cur.principal += row.principal;
+        cur.interest += row.interest;
+        cur.closing = row.closing;
+      }
+    });
+    return out;
+  }, [res]);
 
-    if (p > 1000000000) {
-      return setResult({ error: "Loan amount exceeds maximum limit." });
-    }
+  const m = (n: number) => money(n, currency, 0);
+  const rows = view === "yearly" ? yearly : res?.rows ?? [];
 
-    const calc = calculateEMI(p, r, m);
-    if (!calc) {
-      setResult({ error: "Calculation failed." });
-    } else {
-      setResult(calc);
-    }
+  const exportCsv = () => {
+    if (!res) return;
+    const head = "Month,Opening balance,Principal,Interest,Closing balance\n";
+    const body = res.rows.map((r) => [r.period, r.opening, r.principal, r.interest, r.closing].map((v, i) => (i ? v.toFixed(2) : v)).join(",")).join("\n");
+    downloadText(head + body, "emi-schedule.csv", "text/csv");
   };
 
-  const clearAll = () => {
-    setPrincipal("");
-    setRate("");
-    setMonths("");
-    setResult(null);
-  };
+  const data = res ? [{ name: "Principal", value: P }, { name: "Interest", value: res.totalInterest }] : [];
+  const saved = base && res ? base.totalInterest - res.totalInterest : 0;
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="flex flex-col lg:flex-row items-center lg:items-start gap-10 p-4 sm:p-8 dark:bg-slate-950 dark:text-slate-100"
-    >
-      <section className="flex flex-col gap-6 w-full max-w-2xl mx-auto order-1 lg:order-2" aria-label="EMI Calculator">
-        
-        <div className="text-center lg:text-left">
-          <h1 className="text-3xl font-bold text-slate-800 dark:text-slate-100 mb-2">EMI Calculator</h1>
-          <p className="text-slate-600 dark:text-slate-400">Calculate Loan Equated Monthly Installments exactly.</p>
-        </div>
-
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-5 sm:p-8 rounded-2xl shadow-sm">
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-            
-            <div className="sm:col-span-2">
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Loan Amount (Principal)</label>
-              <div className="relative">
-                <span className="absolute left-4 top-1/2 -translate-y-1/2 text-slate-500 font-medium text-lg">₹</span>
-                <input
-                  type="number"
-                  value={principal}
-                  onChange={(e) => setPrincipal(e.target.value)}
-                  className="w-full pl-10 p-4 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 text-lg font-medium rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                  placeholder="e.g. 100000"
-                  min="0"
-                />
-              </div>
+    <div className="space-y-6">
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <Panel title="Loan details">
+          <div className="space-y-5">
+            <div className="grid gap-4 sm:grid-cols-[1fr_140px]">
+              <NumberField label="Loan amount" value={amount} onChange={setAmount} min={0} />
+              <CurrencySelect value={currency} onChange={setCurrency} />
             </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Annual Interest Rate (%)</label>
-              <input
-                type="number"
-                value={rate}
-                onChange={(e) => setRate(e.target.value)}
-                className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                placeholder="e.g. 8.5"
-                min="0"
-                step="0.1"
+            <Slider label="Amount" value={Math.min(P || 0, 20000000)} onChange={(v) => setAmount(String(v))} min={10000} max={20000000} step={10000} format={(v) => m(v)} />
+            <NumberField label="Interest rate (per year)" value={rate} onChange={setRate} suffix="%" min={0} max={50} />
+            <Slider label="Rate" value={Math.min(R || 0, 30)} onChange={(v) => setRate(String(v))} min={1} max={30} step={0.05} suffix="%" />
+            <div className="grid gap-4 sm:grid-cols-[1fr_auto] sm:items-end">
+              <NumberField label="Loan tenure" value={tenure} onChange={setTenure} min={1} suffix={unit === "years" ? "yrs" : "mo"} />
+              <Segmented
+                ariaLabel="Tenure unit"
+                value={unit}
+                onChange={(u) => {
+                  const t = num(tenure);
+                  if (Number.isFinite(t)) setTenure(String(u === "months" ? Math.round(t * 12) : +(t / 12).toFixed(1)));
+                  setUnit(u);
+                }}
+                options={[{ value: "years", label: "Years" }, { value: "months", label: "Months" }]}
               />
             </div>
-
-            <div>
-              <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Tenure (Months)</label>
-              <input
-                type="number"
-                value={months}
-                onChange={(e) => setMonths(e.target.value)}
-                className="w-full p-3 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 transition"
-                placeholder="e.g. 60"
-                min="1"
-              />
-            </div>
+            <NumberField label="Extra monthly prepayment (optional)" value={extra} onChange={setExtra} min={0} hint="Pay a bit more each month to finish sooner and save interest." />
           </div>
+        </Panel>
 
-          <div className="mt-8 flex flex-col sm:flex-row gap-4">
-            <button
-              onClick={handleCalculate}
-              className="flex-1 py-3 sm:py-4 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-semibold text-lg transition-transform active:scale-95 shadow-sm"
-            >
-              Calculate EMI
-            </button>
-            <button
-              onClick={clearAll}
-              className="w-full sm:w-1/3 py-3 sm:py-4 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold transition-transform active:scale-95 border border-slate-200 dark:border-slate-700"
-            >
-              Reset
-            </button>
-          </div>
+        <div className="space-y-6">
+          {res ? (
+            <>
+              <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-1 xl:grid-cols-3">
+                <Stat accent label="Monthly EMI" value={m(res.emi + X)} sub={X ? `${m(res.emi)} + ${m(X)} extra` : undefined} />
+                <Stat label="Total interest" value={m(res.totalInterest)} />
+                <Stat label="Total payment" value={m(res.total)} />
+              </div>
+              <Panel title="Breakdown">
+                <div className="flex flex-col items-center gap-6 sm:flex-row">
+                  <div className="h-48 w-48 shrink-0">
+                    <EMIChart data={data} money={(v) => m(v)} />
+                  </div>
+                  <ul className="w-full space-y-3 text-sm">
+                    <li className="flex items-center justify-between gap-3">
+                      <span className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-brand-500" /> Principal</span>
+                      <span className="font-semibold tabular-nums">{m(P)} · {((P / res.total) * 100).toFixed(1)}%</span>
+                    </li>
+                    <li className="flex items-center justify-between gap-3">
+                      <span className="flex items-center gap-2"><span className="h-3 w-3 rounded-full bg-amber-500" /> Interest</span>
+                      <span className="font-semibold tabular-nums">{m(res.totalInterest)} · {((res.totalInterest / res.total) * 100).toFixed(1)}%</span>
+                    </li>
+                    <li className="flex items-center justify-between gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
+                      <span>Loan closes in</span>
+                      <span className="font-semibold">{Math.floor(res.months / 12)} yrs {res.months % 12} mo</span>
+                    </li>
+                    {X > 0 && saved > 0 && (
+                      <li className="rounded-lg bg-emerald-50 px-3 py-2 text-emerald-800 dark:bg-emerald-500/10 dark:text-emerald-300">
+                        Prepaying saves <strong>{m(saved)}</strong> interest and {N - res.months} months.
+                      </li>
+                    )}
+                  </ul>
+                </div>
+              </Panel>
+            </>
+          ) : (
+            <Panel><p className="text-sm text-slate-500 dark:text-slate-400">Enter a loan amount, interest rate (0–50%) and tenure (up to 50 years) to see your EMI.</p></Panel>
+          )}
         </div>
+      </div>
 
-        {/* Results */}
-        {result && (
-          <motion.div
-            initial={{ opacity: 0, height: 0 }}
-            animate={{ opacity: 1, height: "auto" }}
-            className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-sm overflow-hidden"
-          >
-            {"error" in result ? (
-              <div className="p-6 bg-red-50 dark:bg-red-900/20 text-red-600 dark:text-red-400 text-center font-medium">
-                {result.error}
-              </div>
-            ) : (
-              <div className="p-6 sm:p-8">
-                <div className="text-center mb-6">
-                  <p className="text-sm text-slate-500 dark:text-slate-400 uppercase tracking-widest font-semibold mb-2">Monthly EMI</p>
-                  <p className="text-5xl font-black text-indigo-600 dark:text-indigo-400 mb-2">
-                    {formatCurrency(result.monthlyEMI, 'INR', 'en-IN')}
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mt-8">
-                  <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-5 border border-slate-100 dark:border-slate-800 text-center">
-                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mb-1">Total Interest Payable</p>
-                    <p className="text-xl font-bold text-red-500 dark:text-red-400">
-                      {formatCurrency(result.totalInterest, 'INR', 'en-IN')}
-                    </p>
-                  </div>
-                  <div className="bg-slate-50 dark:bg-slate-800/50 rounded-xl p-5 border border-slate-100 dark:border-slate-800 text-center">
-                    <p className="text-sm text-slate-500 dark:text-slate-400 font-medium mb-1">Total Payment (Principal + Interest)</p>
-                    <p className="text-xl font-bold text-green-600 dark:text-green-500">
-                      {formatCurrency(result.totalPayment, 'INR', 'en-IN')}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            )}
-          </motion.div>
-        )}
-
-        <ToolSEO 
-          title="EMI Calculator"
-          howToUse={[
-            "Enter the total loan amount you wish to borrow.",
-            "Enter the annual interest rate.",
-            "Enter the loan tenure (duration) in months.",
-            "Click calculate to see your exact Monthly EMI and interest breakdown."
-          ]}
-          features={[
-            "Standard reducing-balance mathematical formula",
-            "Instantly calculates total interest over loan life",
-            "Indian Rupee number formatting supported",
-            "Safe client-side calculation"
-          ]}
-          faqs={[
-            { question: "What is an EMI?", answer: "EMI stands for Equated Monthly Installment. It is a fixed payment amount made by a borrower to a lender at a specified date each calendar month." },
-            { question: "Does this use the reducing balance method?", answer: "Yes, this calculator uses the standard reducing balance method universally used by banks for home and car loans." }
-          ]}
-        />
-      </section>
-
-      <aside className="w-full lg:w-80 order-2 lg:order-1 flex-shrink-0 mt-8 lg:mt-0">
-        <RelatedTools currentTool="Calculator" />
-      </aside>
-
-    </motion.div>
+      {res && (
+        <Panel
+          title="Amortization schedule"
+          actions={
+            <>
+              <Segmented ariaLabel="Schedule view" value={view} onChange={setView} options={[{ value: "yearly", label: "Yearly" }, { value: "monthly", label: "Monthly" }]} />
+              <button type="button" onClick={exportCsv} className="btn-secondary btn-sm"><Download className="h-4 w-4" /> CSV</button>
+            </>
+          }
+        >
+          <div className="max-h-[420px] overflow-auto rounded-xl border border-slate-200 dark:border-slate-800">
+            <table className="w-full min-w-[560px] text-sm">
+              <thead className="sticky top-0 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-500 dark:bg-slate-800 dark:text-slate-400">
+                <tr>
+                  <th className="px-4 py-3">{view === "yearly" ? "Year" : "Month"}</th>
+                  <th className="px-4 py-3 text-right">Principal</th>
+                  <th className="px-4 py-3 text-right">Interest</th>
+                  <th className="px-4 py-3 text-right">Balance</th>
+                  <th className="hidden px-4 py-3 sm:table-cell">Paid</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {rows.map((r) => {
+                  const paid = ((P - r.closing) / P) * 100;
+                  return (
+                    <tr key={r.period} className="hover:bg-slate-50 dark:hover:bg-slate-800/50">
+                      <td className="px-4 py-2.5 font-medium">{r.period}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{m(r.principal)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{m(r.interest)}</td>
+                      <td className="px-4 py-2.5 text-right tabular-nums">{m(Math.max(0, r.closing))}</td>
+                      <td className="hidden w-32 px-4 py-2.5 sm:table-cell">
+                        <div className="h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
+                          <div className="h-full bg-brand-500" style={{ width: `${paid}%` }} />
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Panel>
+      )}
+    </div>
   );
 }

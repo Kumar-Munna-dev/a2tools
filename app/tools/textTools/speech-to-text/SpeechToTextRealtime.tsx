@@ -1,245 +1,201 @@
 "use client";
-import RelatedTools from "@/app/components/RelatedTools";
+
 import { useEffect, useRef, useState } from "react";
+import { Mic, MicOff, Trash2, Download } from "lucide-react";
+import { Alert, CopyButton, Panel, Toggle, downloadText } from "@/app/components/ui/tool-ui";
+
+const LANGS: [string, string][] = [
+  ["en-US", "English (US)"], ["en-GB", "English (UK)"], ["en-IN", "English (India)"], ["hi-IN", "हिन्दी – Hindi"],
+  ["bn-IN", "বাংলা – Bengali"], ["ta-IN", "தமிழ் – Tamil"], ["te-IN", "తెలుగు – Telugu"], ["mr-IN", "मराठी – Marathi"],
+  ["gu-IN", "ગુજરાતી – Gujarati"], ["kn-IN", "ಕನ್ನಡ – Kannada"], ["ml-IN", "മലയാളം – Malayalam"], ["pa-IN", "ਪੰਜਾਬੀ – Punjabi"],
+  ["ur-PK", "اردو – Urdu"], ["es-ES", "Español"], ["fr-FR", "Français"], ["de-DE", "Deutsch"], ["it-IT", "Italiano"],
+  ["pt-BR", "Português (Brasil)"], ["ru-RU", "Русский"], ["ar-SA", "العربية"], ["ja-JP", "日本語"], ["ko-KR", "한국어"],
+  ["zh-CN", "中文 (普通话)"], ["tr-TR", "Türkçe"], ["id-ID", "Bahasa Indonesia"], ["nl-NL", "Nederlands"],
+];
+
+type Rec = {
+  lang: string; continuous: boolean; interimResults: boolean;
+  start: () => void; stop: () => void; abort: () => void;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }> }) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+};
+
+const ERRORS: Record<string, string> = {
+  "not-allowed": "Microphone access was blocked. Allow the microphone in your browser's site settings and try again.",
+  "no-speech": "No speech was detected. Check your microphone and try again.",
+  "audio-capture": "No microphone was found on this device.",
+  network: "A network error occurred. Speech recognition needs an internet connection in most browsers.",
+};
 
 export default function SpeechToTextRealtime() {
   const [supported, setSupported] = useState(true);
   const [listening, setListening] = useState(false);
+  const [text, setText] = useState("");
   const [interim, setInterim] = useState("");
-  const [finalText, setFinalText] = useState("");
   const [lang, setLang] = useState("en-US");
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const recognitionRef = useRef<any>(null);
+  const [autoPunct, setAutoPunct] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [seconds, setSeconds] = useState(0);
+  const recRef = useRef<Rec | null>(null);
+  const wantRef = useRef(false);
 
   useEffect(() => {
-    // This effect runs only in the browser. Defensive checks to avoid errors in sandboxed environments.
-    if (typeof window === "undefined") {
-      setSupported(false);
-      return;
-    }
-
-    const SpeechRecognition = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRecognition) {
-      setSupported(false);
-      return;
-    }
-
-    try {
-      const rec = new SpeechRecognition();
-      recognitionRef.current = rec;
-
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.lang = lang;
-
-      rec.onresult = (event: any) => {
-        let interimTranscript = "";
-        let finalTranscript = "";
-
-        for (let i = event.resultIndex; i < event.results.length; ++i) {
-          const result = event.results[i];
-          if (result.isFinal) finalTranscript += result[0].transcript;
-          else interimTranscript += result[0].transcript;
-        }
-
-        if (finalTranscript) {
-          setFinalText((t) => (t ? t + "\n" + finalTranscript : finalTranscript));
-        }
-        setInterim(interimTranscript);
-      };
-
-      rec.onerror = (e: any) => {
-        console.error("SpeechRecognition error", e);
-        setErrorMsg("Speech recognition error: " + (e?.error || e?.message || "unknown"));
-        // stop listening state
-        setListening(false);
-      };
-
-      rec.onend = () => {
-        setListening(false);
-      };
-    } catch (e: any) {
-      console.error("Failed to initialize SpeechRecognition", e);
-      setSupported(false);
-    }
-
-    // cleanup on unmount
+    const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
+    if (!w.SpeechRecognition && !w.webkitSpeechRecognition) setSupported(false);
+    const saved = navigator.language;
+    if (LANGS.some(([c]) => c === saved)) setLang(saved);
     return () => {
-      try {
-        if (recognitionRef.current) {
-          recognitionRef.current.onresult = null;
-          recognitionRef.current.onend = null;
-          recognitionRef.current.onerror = null;
-          try {
-            recognitionRef.current.stop();
-          } catch { }
-        }
-      } catch (e) {
-        // ignore
-      }
-      recognitionRef.current = null;
+      wantRef.current = false;
+      recRef.current?.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // update language when changed
   useEffect(() => {
-    if (recognitionRef.current) recognitionRef.current.lang = lang;
-  }, [lang]);
+    if (!listening) return;
+    const id = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [listening]);
 
-  const ensureMicrophonePermission = async () => {
-    if (!navigator?.mediaDevices?.getUserMedia) return true;
-    try {
-      // Request permission briefly to prompt browser permission dialog before starting SpeechRecognition
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Immediately stop tracks — we only needed permission
-      stream.getTracks().forEach((t) => t.stop());
-      return true;
-    } catch (e) {
-      console.warn("Microphone permission denied or not available", e);
-      setErrorMsg("Microphone access is required for speech-to-text. Please allow microphone access in your browser.");
-      return false;
+  const format = (t: string) => {
+    let s = t.trim();
+    if (!s) return "";
+    if (autoPunct) {
+      s = s.charAt(0).toUpperCase() + s.slice(1);
+      if (!/[.!?।,]$/.test(s)) s += lang.startsWith("hi") ? "।" : ".";
     }
+    return s;
   };
 
-  const startListening = async () => {
-    setErrorMsg(null);
-    if (!recognitionRef.current) {
-      setErrorMsg("SpeechRecognition is not available in this browser.");
-      return;
-    }
-
-    const ok = await ensureMicrophonePermission();
-    if (!ok) return;
-
-    try {
-      // Some browsers (or calling start twice) can throw — guard it
-      recognitionRef.current.start();
-      setListening(true);
-      setErrorMsg(null);
-    } catch (e: any) {
-      console.warn("startListening error", e);
-      // If already started, we still consider it listening
-      if (String(e).includes("already")) setListening(true);
-      else setErrorMsg("Could not start speech recognition: " + (e?.message || e));
-    }
-  };
-
-  const stopListening = () => {
-    try {
-      if (!recognitionRef.current) return;
-      recognitionRef.current.stop();
-    } catch (e) {
-      console.warn("stopListening error", e);
-    } finally {
-      setListening(false);
+  const start = () => {
+    const w = window as unknown as { SpeechRecognition?: new () => Rec; webkitSpeechRecognition?: new () => Rec };
+    const Ctor = w.SpeechRecognition ?? w.webkitSpeechRecognition;
+    if (!Ctor) return;
+    setError(null);
+    const rec = new Ctor();
+    rec.lang = lang;
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = (e) => {
+      let interimText = "";
+      let finalText = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const r = e.results[i];
+        if (r.isFinal) finalText += r[0].transcript;
+        else interimText += r[0].transcript;
+      }
+      if (finalText) setText((prev) => (prev ? prev.replace(/\s*$/, " ") : "") + format(finalText));
+      setInterim(interimText);
+    };
+    rec.onerror = (e) => {
+      if (e.error === "no-speech" || e.error === "aborted") return;
+      setError(ERRORS[e.error] ?? `Speech recognition error: ${e.error}`);
+      wantRef.current = false;
+    };
+    rec.onend = () => {
       setInterim("");
-    }
-  };
-
-  const clearAll = () => {
-    setFinalText("");
-    setInterim("");
-  };
-
-  const copyToClipboard = async () => {
+      // Browsers stop after silence; restart automatically while the user wants to dictate.
+      if (wantRef.current) {
+        try {
+          rec.start();
+          return;
+        } catch {}
+      }
+      setListening(false);
+    };
+    recRef.current = rec;
+    wantRef.current = true;
     try {
-      await navigator.clipboard.writeText(finalText + (interim ? "\n" + interim : ""));
-    } catch (e) {
-      console.error("copy failed", e);
-      setErrorMsg("Copy failed. Check clipboard permissions.");
+      rec.start();
+      setListening(true);
+      setSeconds(0);
+    } catch {
+      setError("Could not start the microphone. Please try again.");
     }
   };
 
-  const downloadTxt = () => {
-    const content = finalText + (interim ? "\n" + interim : "");
-    const blob = new Blob([content], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = "transcript.txt";
-    a.click();
-    URL.revokeObjectURL(url);
+  const stop = () => {
+    wantRef.current = false;
+    recRef.current?.stop();
+    setListening(false);
   };
 
-  if (!supported) {
+  if (!supported)
     return (
-      <div className="min-h-screen flex items-center justify-center p-6">
-        <div className="max-w-xl w-full dark:bg-slate-950 p-6 rounded-xl shadow">
-          <h2 className="text-lg font-semibold mb-2">Speech to Text (Realtime)</h2>
-          <p className="text-sm text-gray-600 mb-3">Your browser does not support the Web Speech API (SpeechRecognition).</p>
-          <p className="text-sm text-gray-600">Recommended: Use Chrome or Edge on desktop, or Chrome on Android. In some sandboxed environments (like this preview) the API is unavailable.</p>
-        </div>
-      </div>
+      <Alert kind="warn">
+        Speech recognition isn&apos;t supported in this browser. Please open this page in <strong>Google Chrome</strong> or{" "}
+        <strong>Microsoft Edge</strong> (desktop or Android).
+      </Alert>
     );
-  }
+
+  const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+  const mm = String(Math.floor(seconds / 60)).padStart(2, "0");
+  const ss = String(seconds % 60).padStart(2, "0");
 
   return (
-    <div className="flex flex-col items-center gap-6 p-4 sm:p-6 mb-5 lg:flex-row lg:items-start max-w-7xl mx-auto">
-      <div className="w-full lg:w-2/3 order-1 dark:bg-slate-950 rounded-2xl shadow p-4 sm:p-6 lg:order-2">
-        <h1 className="text-2xl font-semibold text-center mb-2">Speech to Text — Real-time Transcription</h1>
-        <p className="text-sm text-gray-600 text-center mb-4">Transcribe your voice into editable text as you speak.</p>
-
-        <div className="flex flex-col sm:flex-row gap-3 mb-4">
-          <select
-            value={lang}
-            onChange={(e) => setLang(e.target.value)}
-            className="w-full sm:w-1/2 p-2 border rounded-md"
-          >
-            <option value="en-US">English (US)</option>
-            <option value="en-GB">English (UK)</option>
-            <option value="hi-IN">Hindi (India)</option>
-            <option value="es-ES">Español (ES)</option>
-            <option value="fr-FR">Français (FR)</option>
-            <option value="ar-SA">العربية (SA)</option>
-          </select>
-
-          <div className="flex gap-2 sm:gap-3">
-            <button
-              onClick={startListening}
-              disabled={listening}
-              className="px-4 py-2 bg-green-600 text-white rounded-md disabled:opacity-50"
-            >Start</button>
-
-            <button
-              onClick={stopListening}
-              disabled={!listening}
-              className="px-4 py-2 bg-yellow-500 text-white rounded-md disabled:opacity-50"
-            >Stop</button>
-
-            <button
-              onClick={clearAll}
-              className="px-4 py-2 bg-slate-200 text-slate-800 dark:bg-slate-800 dark:text-slate-100 rounded-md"
-            >Clear</button>
+    <div className="grid gap-6 lg:grid-cols-[320px_minmax(0,1fr)]">
+      <Panel title="Dictation">
+        <div className="space-y-5">
+          <div>
+            <label htmlFor="stt-lang" className="label">Language</label>
+            <select id="stt-lang" value={lang} onChange={(e) => setLang(e.target.value)} disabled={listening} className="input">
+              {LANGS.map(([c, n]) => (
+                <option key={c} value={c}>{n}</option>
+              ))}
+            </select>
           </div>
+          <Toggle checked={autoPunct} onChange={setAutoPunct} label="Auto capitalise & full stop" description="Adds a capital letter and full stop to each phrase" />
+
+          <div className="flex flex-col items-center gap-3 py-4">
+            <button
+              type="button"
+              onClick={listening ? stop : start}
+              aria-pressed={listening}
+              aria-label={listening ? "Stop dictation" : "Start dictation"}
+              className={`relative flex h-24 w-24 items-center justify-center rounded-full text-white shadow-xl transition-transform active:scale-95 ${
+                listening ? "bg-rose-600 shadow-rose-600/30" : "bg-brand-600 shadow-brand-600/30 hover:bg-brand-700"
+              }`}
+            >
+              {listening && <span className="absolute inset-0 animate-ping rounded-full bg-rose-500/40" />}
+              {listening ? <MicOff className="relative h-9 w-9" /> : <Mic className="relative h-9 w-9" />}
+            </button>
+            <p className="text-sm font-medium text-slate-700 dark:text-slate-300" aria-live="polite">
+              {listening ? `Listening… ${mm}:${ss}` : "Tap to start speaking"}
+            </p>
+          </div>
+          {error && <Alert kind="error">{error}</Alert>}
         </div>
+      </Panel>
 
-        <div className="dark:bg-slate-950 rounded-md p-3 min-h-[140px] border">
-          <textarea
-            value={finalText + (interim ? "\n" + interim : "")}
-            onChange={(e) => setFinalText(e.target.value)}
-            placeholder="Transcribed text will appear here..."
-            className="w-full min-h-[120px] bg-transparent resize-vertical outline-none border-none dark:text-slate-400"
-          />
-
-          {interim && <div className="text-sm text-gray-500 mt-2">Interim: {interim}</div>}
-        </div>
-
-        <div className="flex items-center gap-3 mt-4 flex-wrap">
-          <button onClick={copyToClipboard} className="px-4 py-2 bg-blue-600 text-white rounded-md">Copy</button>
-          <button onClick={downloadTxt} className="px-4 py-2 bg-slate-800 text-white dark:bg-slate-200 dark:text-slate-900 rounded-md">Download</button>
-          <div className="ml-auto text-xs text-gray-500">Status: {listening ? "Listening..." : "Idle"}</div>
-        </div>
-
-        {errorMsg && <div className="mt-4 text-sm text-red-600">Error: {errorMsg}</div>}
-
-        <div className="mt-4 text-xs text-gray-500">Tip: Allow microphone access when prompted. Use a good microphone for accurate transcription.</div>
-      </div>
-
-      {/* Here Moblie card */}
-      <div className="w-full lg:w-1/3 order-2 flex items-center justify-center lg:order-1">
-        <RelatedTools currentTool="Text" />
-      </div>
+      <Panel
+        title="Transcript"
+        actions={
+          <>
+            <CopyButton text={text} size="sm" />
+            <button type="button" onClick={() => downloadText(text, "transcript.txt")} disabled={!text} className="btn-secondary btn-sm">
+              <Download className="h-4 w-4" /> .txt
+            </button>
+            <button type="button" onClick={() => setText("")} disabled={!text} className="btn-ghost btn-sm text-rose-600 dark:text-rose-400">
+              <Trash2 className="h-4 w-4" /> Clear
+            </button>
+          </>
+        }
+      >
+        <label htmlFor="stt-text" className="sr-only">Transcript</label>
+        <textarea
+          id="stt-text"
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          placeholder="Your words will appear here. You can edit the text at any time."
+          className="input min-h-[320px] resize-y font-sans text-base leading-relaxed"
+        />
+        {interim && (
+          <p className="mt-2 rounded-lg bg-brand-50 px-3 py-2 text-sm italic text-brand-700 dark:bg-brand-500/10 dark:text-brand-300" aria-live="polite">
+            {interim}…
+          </p>
+        )}
+        <p className="hint">{words} words · {text.length} characters</p>
+      </Panel>
     </div>
   );
 }

@@ -1,308 +1,125 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
-import {
-  Download,
-  RefreshCw,
-  Image as ImageIcon,
-  Square,
-  FileImage,
-  Palette,
-  LayoutTemplate,
-} from "lucide-react";
-import ToolLayout from "@/app/components/ToolLayout";
-import ImageDropzone from "@/app/components/ImageDropzone";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Alert, Panel, Segmented, Slider, Toggle } from "@/app/components/ui/tool-ui";
+import { ExportPanel, ImageBar, ImageDrop, Stage, useExport, useImage, makeCanvas } from "../shared";
 
 export default function RoundCorners() {
-  const [imageSrc, setImageSrc] = useState<string | null>(null);
-  const [imageName, setImageName] = useState("rounded-image");
-  const [imageDimensions, setImageDimensions] = useState({ width: 0, height: 0 });
-  
-  // Settings
-  const [radiusPercentage, setRadiusPercentage] = useState<number>(10); // 0 to 50
-  const [outputType, setOutputType] = useState("image/png");
+  const { image, load, clear, error } = useImage();
+  const [unit, setUnit] = useState<"%" | "px">("%");
+  const [radius, setRadius] = useState(8);
+  const [linked, setLinked] = useState(true);
+  const [corners, setCorners] = useState({ tl: true, tr: true, br: true, bl: true });
+  const [padding, setPadding] = useState(0);
+  const [bgOn, setBgOn] = useState(false);
+  const [bg, setBg] = useState("#ffffff");
+  const [shadow, setShadow] = useState(false);
+  const [borderW, setBorderW] = useState(0);
+  const [borderC, setBorderC] = useState("#e2e8f0");
+  const box = useRef<HTMLDivElement>(null);
+  const exp = useExport("image/png");
 
-  // Output
-  const [croppedImage, setCroppedImage] = useState<string | null>(null);
-  const [isProcessing, setIsProcessing] = useState(false);
-
-  const handleImageUpload = (file: File) => {
-    const url = URL.createObjectURL(file);
-    setImageSrc(url);
-    const nameWithoutExt = file.name.split('.').slice(0, -1).join('.') || 'image';
-    setImageName(nameWithoutExt);
-    setCroppedImage(null);
-
-    // Get dimensions
-    const img = new Image();
-    img.onload = () => {
-      setImageDimensions({ width: img.width, height: img.height });
-    };
-    img.src = url;
-  };
-
-  const createImage = (url: string): Promise<HTMLImageElement> =>
-    new Promise((resolve, reject) => {
-      const image = new Image();
-      image.addEventListener("load", () => resolve(image));
-      image.addEventListener("error", (error) => reject(error));
-      image.src = url;
-    });
-
-  const drawRoundRect = (
-    ctx: CanvasRenderingContext2D,
-    x: number,
-    y: number,
-    w: number,
-    h: number,
-    r: number
-  ) => {
-    if (r > w / 2) r = w / 2;
-    if (r > h / 2) r = h / 2;
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.arcTo(x + w, y, x + w, y + h, r);
-    ctx.arcTo(x + w, y + h, x, y + h, r);
-    ctx.arcTo(x, y + h, x, y, r);
-    ctx.arcTo(x, y, x + w, y, r);
-    ctx.closePath();
-  };
-
-  const handleGenerate = async () => {
-    if (!imageSrc) return;
-
-    try {
-      setIsProcessing(true);
-      const image = await createImage(imageSrc);
-      const canvas = document.createElement("canvas");
-      const ctx = canvas.getContext("2d");
-
-      if (!ctx) throw new Error("No 2d context");
-
-      canvas.width = image.width;
-      canvas.height = image.height;
-
-      // Ensure transparent background
-      ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-      // Calculate pixel radius from percentage (max 50%)
-      const minDimension = Math.min(canvas.width, canvas.height);
-      const pixelRadius = (minDimension * (radiusPercentage / 100));
-
-      // Clip the canvas with rounded rectangle
-      drawRoundRect(ctx, 0, 0, canvas.width, canvas.height, pixelRadius);
+  const render = useCallback(
+    (maxSide?: number) => {
+      if (!image) throw new Error();
+      const k = maxSide ? Math.min(1, maxSide / Math.max(image.w, image.h)) : 1;
+      const iw = image.w * k, ih = image.h * k;
+      const pad = (padding / 100) * Math.min(iw, ih);
+      const sh = shadow ? Math.min(iw, ih) * 0.04 : 0;
+      const [c, ctx] = makeCanvas(iw + 2 * (pad + sh), ih + 2 * (pad + sh));
+      if (bgOn) {
+        ctx.fillStyle = bg;
+        ctx.fillRect(0, 0, c.width, c.height);
+      }
+      const r0 = unit === "%" ? (radius / 100) * Math.min(iw, ih) : radius * k;
+      const r = Math.min(r0, Math.min(iw, ih) / 2);
+      const radii = linked ? [r, r, r, r] : [corners.tl ? r : 0, corners.tr ? r : 0, corners.br ? r : 0, corners.bl ? r : 0];
+      const x = pad + sh, y = pad + sh;
+      if (shadow) {
+        ctx.save();
+        ctx.shadowColor = "rgba(15,23,42,0.35)";
+        ctx.shadowBlur = sh * 1.5;
+        ctx.shadowOffsetY = sh * 0.4;
+        ctx.beginPath();
+        ctx.roundRect(x, y, iw, ih, radii);
+        ctx.fillStyle = "#000";
+        ctx.fill();
+        ctx.restore();
+      }
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x, y, iw, ih, radii);
       ctx.clip();
+      ctx.drawImage(image.img, x, y, iw, ih);
+      ctx.restore();
+      if (borderW > 0) {
+        const bw = borderW * k;
+        ctx.lineWidth = bw;
+        ctx.strokeStyle = borderC;
+        ctx.beginPath();
+        ctx.roundRect(x + bw / 2, y + bw / 2, iw - bw, ih - bw, radii.map((v) => Math.max(0, v - bw / 2)));
+        ctx.stroke();
+      }
+      return c;
+    },
+    [image, unit, radius, linked, corners, padding, bgOn, bg, shadow, borderW, borderC],
+  );
 
-      // Draw original image into the clipped region
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+  useEffect(() => {
+    if (!image || !box.current) return;
+    const c = render(900);
+    c.className = "h-auto max-h-[60vh] w-auto max-w-full";
+    box.current.replaceChildren(c);
+  }, [image, render]);
 
-      const base64Image = canvas.toDataURL(outputType, 1.0);
-      setCroppedImage(base64Image);
-    } catch (e) {
-      console.error(e);
-      alert("Error generating rounded corners.");
-    } finally {
-      setIsProcessing(false);
-    }
-  };
+  if (!image) return <div className="space-y-4"><ImageDrop onFiles={load} />{error && <Alert kind="error">{error}</Alert>}</div>;
 
-  const handleDownload = () => {
-    if (!croppedImage) return;
-    const ext = outputType === "image/webp" ? "webp" : "png";
-    const link = document.createElement("a");
-    link.href = croppedImage;
-    link.download = `${imageName}-rounded.${ext}`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-  };
-
-  const resetAll = () => {
-    setImageSrc(null);
-    setCroppedImage(null);
-    setRadiusPercentage(10);
-  };
-
-  const PRESETS = [
-    { label: "Slight", value: 5, radiusClass: "rounded-md" },
-    { label: "Medium", value: 15, radiusClass: "rounded-xl" },
-    { label: "Large", value: 25, radiusClass: "rounded-3xl" },
-    { label: "Pill / Circle", value: 50, radiusClass: "rounded-full" },
-  ];
+  const max = unit === "%" ? 50 : Math.round(Math.min(image.w, image.h) / 2);
 
   return (
-    <ToolLayout
-      title="Round Corners on Image"
-      description="Easily soften your photos by adding smooth rounded corners with absolute transparency."
-      toolType="ImageTool"
-      categoryPath="/tools/imageTools"
-      categoryName="Image Tools"
-    >
-      {!imageSrc ? (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-10 rounded-3xl shadow-sm text-center max-w-3xl mx-auto">
-          <div className="w-20 h-20 mx-auto bg-gradient-to-tr from-cyan-400 to-indigo-600 rounded-3xl flex items-center justify-center mb-6 shadow-lg transform rotate-3 hover:rotate-0 transition-transform">
-            <Square size={40} className="stroke-[2.5px] text-white" />
-          </div>
-          <h2 className="text-3xl font-extrabold text-slate-800 dark:text-slate-100 mb-4 tracking-tight">Round Image Corners</h2>
-          <p className="text-lg text-slate-600 dark:text-slate-400 mb-8 max-w-xl mx-auto">
-            Upload an image to add beautifully smooth rounded corners and export with a transparent background.
-          </p>
-          <div className="max-w-xl mx-auto">
-            <ImageDropzone onFileSelect={handleImageUpload} />
-          </div>
-        </div>
-      ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          
-          {/* Left / Main Column: Workspace */}
-          <div className="lg:col-span-7 xl:col-span-8 flex flex-col gap-6">
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-sm overflow-hidden flex flex-col">
-              
-              <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex justify-between items-center bg-slate-50 dark:bg-slate-900">
-                <div className="flex items-center gap-2">
-                  <LayoutTemplate className="w-5 h-5 text-indigo-500" />
-                  <span className="font-semibold text-slate-700 dark:text-slate-200">Live Preview</span>
-                </div>
-                {imageDimensions.width > 0 && (
-                  <span className="px-3 py-1 bg-indigo-100 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 rounded-full text-xs font-bold tracking-wide">
-                    {imageDimensions.width} x {imageDimensions.height}px
-                  </span>
-                )}
+    <div className="space-y-4">
+      <ImageBar image={image} onReset={clear} />
+      <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+        <Stage><div ref={box} className="flex items-center justify-center" /></Stage>
+        <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+          <Panel title="Corners">
+            <div className="space-y-4">
+              <Segmented ariaLabel="Unit" value={unit} onChange={(u) => { setUnit(u); setRadius(u === "%" ? 8 : Math.round(Math.min(image.w, image.h) * 0.08)); }} options={[{ value: "%", label: "Percent" }, { value: "px", label: "Pixels" }]} />
+              <Slider label="Radius" value={Math.min(radius, max)} onChange={setRadius} min={0} max={max} suffix={unit === "%" ? "%" : " px"} />
+              <div className="flex flex-wrap gap-2">
+                {[0, 4, 8, 16, 25, 50].filter((v) => unit === "%" || v <= max).map((v) => (
+                  <button key={v} type="button" className={`chip ${radius === v ? "chip-active" : ""}`} onClick={() => setRadius(v)}>{v === 50 && unit === "%" ? "Pill / circle" : `${v}${unit === "%" ? "%" : "px"}`}</button>
+                ))}
               </div>
-
-              <div className="relative h-[50vh] sm:h-[65vh] w-full bg-[url(/checkerboard.png)] dark:bg-slate-950 flex items-center justify-center p-8 overflow-hidden inner-shadow">
-                {/* CSS Based Live Preview */}
-                <div 
-                  className="relative max-w-full max-h-full flex items-center justify-center shadow-2xl transition-all duration-300 ring-1 ring-slate-900/5 dark:ring-white/10" 
-                  style={{ borderRadius: `${radiusPercentage}%`, overflow: 'hidden' }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img 
-                    src={imageSrc} 
-                    alt="Preview" 
-                    className="object-contain max-w-full max-h-full block transition-all duration-300"
-                  />
-                </div>
-              </div>
-
-              {/* Integrated Toolbar */}
-              <div className="p-5 sm:p-6 border-t border-slate-100 dark:border-slate-800 bg-white dark:bg-slate-900 flex flex-col gap-5">
-                <div className="flex justify-between items-center">
-                  <span className="text-sm font-bold text-slate-700 dark:text-slate-300">Fine-tune Corner Radius</span>
-                  <span className="text-indigo-600 dark:text-indigo-400 font-bold bg-indigo-50 dark:bg-indigo-500/10 px-3 py-1 rounded-lg">{radiusPercentage}%</span>
-                </div>
-                <div className="flex items-center gap-4">
-                  <div className="w-6 h-6 shrink-0 border-2 border-slate-300 dark:border-slate-600 rounded-sm" />
-                  <input
-                    type="range"
-                    min={0}
-                    max={50}
-                    step={1}
-                    value={radiusPercentage}
-                    onChange={(e) => setRadiusPercentage(Number(e.target.value))}
-                    className="w-full h-2.5 bg-slate-200 dark:bg-slate-700 rounded-lg appearance-none cursor-pointer accent-indigo-600 shadow-inner"
-                  />
-                  <div className="w-6 h-6 shrink-0 border-2 border-indigo-500 rounded-full" />
-                </div>
-              </div>
-            </div>
-          </div>
-
-          {/* Right Column: Settings & Output */}
-          <div className="lg:col-span-5 xl:col-span-4 flex flex-col gap-6">
-            
-            <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm">
-              <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-5 flex items-center gap-2">
-                <Palette className="w-5 h-5 text-indigo-500" />
-                Radius Presets
-              </h3>
-
-              <div className="grid grid-cols-2 gap-3 mb-8">
-                {PRESETS.map((preset) => {
-                  const isSelected = radiusPercentage === preset.value;
-                  return (
-                    <button
-                      key={preset.label}
-                      onClick={() => setRadiusPercentage(preset.value)}
-                      className={`relative flex flex-col items-center justify-center p-4 rounded-2xl border-2 transition-all duration-200 ${
-                        isSelected
-                          ? "border-indigo-500 bg-indigo-50 dark:bg-indigo-500/10 shadow-sm"
-                          : "border-slate-100 dark:border-slate-800 hover:border-indigo-200 dark:hover:border-indigo-500/30 hover:bg-slate-50 dark:hover:bg-slate-800/50"
-                      }`}
-                    >
-                      <div className="w-10 h-10 flex items-center justify-center mb-3">
-                        <div className={`w-full h-full border-[3px] shadow-sm transition-all duration-300 ${preset.radiusClass} ${isSelected ? 'border-indigo-500 bg-indigo-100 dark:bg-indigo-500/20' : 'border-slate-300 dark:border-slate-600'}`} />
-                      </div>
-                      <span className={`text-sm font-bold text-center leading-tight ${isSelected ? 'text-indigo-700 dark:text-indigo-400' : 'text-slate-700 dark:text-slate-300'}`}>
-                        {preset.label}
-                      </span>
+              <Toggle checked={!linked} onChange={(v) => setLinked(!v)} label="Choose corners" />
+              {!linked && (
+                <div className="grid grid-cols-2 gap-2">
+                  {(["tl", "tr", "bl", "br"] as const).map((k) => (
+                    <button key={k} type="button" aria-pressed={corners[k]} onClick={() => setCorners({ ...corners, [k]: !corners[k] })} className={`chip justify-center ${corners[k] ? "chip-active" : ""}`}>
+                      {{ tl: "Top left", tr: "Top right", bl: "Bottom left", br: "Bottom right" }[k]}
                     </button>
-                  );
-                })}
-              </div>
-
-              <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-5 flex items-center gap-2 pt-4 border-t border-slate-100 dark:border-slate-800">
-                <FileImage className="w-5 h-5 text-indigo-500" />
-                Export Settings
-              </h3>
-
-              <div className="space-y-4 pt-2">
-                <label className="block text-sm font-semibold text-slate-700 dark:text-slate-300">Image Format</label>
-                <select
-                  value={outputType}
-                  onChange={(e) => setOutputType(e.target.value)}
-                  className="w-full p-3.5 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 rounded-xl border border-slate-200 dark:border-slate-800 focus:outline-none focus:ring-2 focus:ring-indigo-500 font-medium shadow-sm"
-                >
-                  <option value="image/png">PNG (Transparent Background)</option>
-                  <option value="image/webp">WebP (Transparent Background)</option>
-                </select>
-                <p className="text-xs text-slate-500 dark:text-slate-400 bg-slate-50 dark:bg-slate-900 p-3 rounded-xl border border-slate-100 dark:border-slate-800">
-                  <span className="font-semibold text-slate-600 dark:text-slate-300">Note:</span> JPEG does not support transparency. PNG or WebP guarantees the space outside your rounded corners remains invisible.
-                </p>
-              </div>
-
-              <div className="mt-8 flex flex-col gap-3">
-                <button
-                  onClick={handleGenerate}
-                  disabled={isProcessing}
-                  className="w-full py-4 rounded-2xl bg-gradient-to-r from-cyan-500 to-indigo-600 hover:from-cyan-600 hover:to-indigo-700 text-white font-bold text-lg transition-transform active:scale-95 shadow-md shadow-indigo-500/25 disabled:opacity-70 disabled:active:scale-100 flex items-center justify-center gap-2"
-                >
-                  {isProcessing ? <RefreshCw className="animate-spin w-6 h-6" /> : <ImageIcon className="w-6 h-6" />}
-                  Apply Rounded Corners
-                </button>
-                <button
-                  onClick={resetAll}
-                  className="w-full py-3.5 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 font-semibold transition-colors border border-transparent"
-                >
-                  Upload New Image
-                </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Panel>
+          <Panel title="Frame">
+            <div className="space-y-4">
+              <Slider label="Padding" value={padding} onChange={setPadding} min={0} max={25} suffix="%" />
+              <Toggle checked={shadow} onChange={setShadow} label="Drop shadow" />
+              <Toggle checked={bgOn} onChange={setBgOn} label="Background colour" description="Off keeps the corners transparent (PNG/WebP)." />
+              {bgOn && <input type="color" value={bg} onChange={(e) => setBg(e.target.value)} className="h-9 w-full cursor-pointer rounded-lg border border-slate-200 dark:border-slate-700" aria-label="Background colour" />}
+              <div className="flex items-end gap-3">
+                <div className="flex-1"><Slider label="Border" value={borderW} onChange={setBorderW} min={0} max={40} suffix=" px" /></div>
+                <input type="color" value={borderC} onChange={(e) => setBorderC(e.target.value)} className="h-9 w-12 cursor-pointer rounded-lg border border-slate-200 dark:border-slate-700" aria-label="Border colour" />
               </div>
             </div>
-
-            {croppedImage && (
-              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 rounded-3xl shadow-sm text-center animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <h3 className="text-lg font-bold text-slate-800 dark:text-slate-100 mb-4 flex items-center justify-center gap-2">
-                  <FileImage className="w-5 h-5 text-green-500" />
-                  Result Ready!
-                </h3>
-                
-                <div className="mx-auto mb-6 flex justify-center p-4 rounded-2xl bg-[url(/checkerboard.png)] dark:bg-slate-950 border border-slate-200 dark:border-slate-800 shadow-inner">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={croppedImage} alt="Rounded preview" className="max-w-[180px] max-h-[220px] w-auto h-auto object-contain drop-shadow-md" />
-                </div>
-
-                <button
-                  onClick={handleDownload}
-                  className="w-full py-4 rounded-2xl bg-green-500 hover:bg-green-600 text-white font-bold text-lg transition-transform active:scale-95 shadow-md shadow-green-500/25 flex items-center justify-center gap-2"
-                >
-                  <Download className="w-6 h-6" />
-                  Download Image
-                </button>
-              </div>
-            )}
-          </div>
+          </Panel>
+          <Panel title="Export">
+            <ExportPanel exp={exp} render={() => render()} fileName={`${image.name}-rounded`} transparentHint />
+          </Panel>
         </div>
-      )}
-    </ToolLayout>
+      </div>
+    </div>
   );
 }

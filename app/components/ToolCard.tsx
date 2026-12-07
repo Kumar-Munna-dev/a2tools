@@ -1,66 +1,35 @@
-"use client";
-
 import Link from "next/link";
+import { ArrowUpRight } from "lucide-react";
+import { CATEGORIES, toolPath, type Tool } from "../data/tools";
 
-interface ToolCardProps {
-  title: string;
-  description: string;
-  icon: React.ReactNode;
-  href?: string;
-}
-
-export default function ToolCard({
-  title,
-  description,
-  icon,
-  href = "#",
-}: ToolCardProps) {
+export default function ToolCard({ tool, headingLevel = 3 }: { tool: Tool; headingLevel?: 2 | 3 }) {
+  const Icon = tool.icon;
+  const cat = CATEGORIES[tool.category];
+  const H = headingLevel === 2 ? "h2" : "h3";
   return (
     <Link
-      href={href}
-      className="
-        group block p-6 rounded-2xl
-        bg-white dark:bg-slate-900/80
-        border border-slate-200 dark:border-slate-800
-        shadow-sm transition-all duration-300 ease-out
-        hover:-translate-y-1 hover:shadow-lg
-        hover:border-indigo-500/30 dark:hover:border-indigo-400/30
-      "
+      href={toolPath(tool)}
+      className="card group relative flex h-full flex-col p-5 transition-all duration-300 hover:-translate-y-1 hover:border-brand-300 hover:shadow-xl hover:shadow-brand-600/5 dark:hover:border-brand-500/40 dark:hover:shadow-black/40"
     >
-      {/* ICON */}
-      <div
-        className="
-          mb-5 flex h-12 w-12 items-center justify-center rounded-xl
-          bg-indigo-50/50 text-indigo-600
-          transition-colors duration-300
-          group-hover:bg-indigo-100 group-hover:text-indigo-700
-          dark:bg-indigo-500/10 dark:text-indigo-400
-          dark:group-hover:bg-indigo-500/20 dark:group-hover:text-indigo-300
-        "
-      >
-        {icon}
+      <div className="mb-4 flex items-start justify-between">
+        <span className={`flex h-11 w-11 items-center justify-center rounded-xl bg-gradient-to-br ${cat.accent} text-white shadow-md transition-transform duration-300 group-hover:scale-110`}>
+          <Icon className="h-5 w-5" aria-hidden="true" />
+        </span>
+        <ArrowUpRight className="h-5 w-5 text-slate-300 transition-all duration-300 group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-brand-500 dark:text-slate-600" aria-hidden="true" />
       </div>
-
-      {/* TITLE */}
-      <h3
-        className="
-          mb-2 text-lg font-bold text-slate-900 dark:text-slate-100
-          transition-colors duration-300
-          group-hover:text-indigo-600 dark:group-hover:text-indigo-400
-        "
-      >
-        {title}
-      </h3>
-
-      {/* DESCRIPTION */}
-      <p
-        className="
-          text-sm leading-relaxed text-slate-500 dark:text-slate-400
-          line-clamp-3
-        "
-      >
-        {description}
-      </p>
+      <H className="font-bold text-slate-900 transition-colors group-hover:text-brand-600 dark:text-white dark:group-hover:text-brand-400">
+        {tool.name}
+      </H>
+      <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-slate-500 dark:text-slate-400">{tool.short}</p>
+      {tool.isNew ? (
+        <span className="absolute right-12 top-5 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+          New
+        </span>
+      ) : tool.popular && (
+        <span className="absolute right-12 top-5 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-700 dark:bg-amber-500/15 dark:text-amber-300">
+          Popular
+        </span>
+      )}
     </Link>
   );
 }

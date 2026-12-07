@@ -1,45 +1,52 @@
-import type { Metadata } from 'next';
-import React from 'react';
+import Link from "next/link";
+import ToolExplorer from "../components/ToolExplorer";
+import JsonLd from "../components/JsonLd";
+import { CATEGORIES, CATEGORY_ORDER, TOOLS, toolsIn } from "../data/tools";
+import { breadcrumbLd, itemListLd, pageMetadata } from "../utils/seo";
 
-import ToolPage from './toolPage';
+export const metadata = pageMetadata({
+  title: "All Free Online Tools – Image, Text & Calculators",
+  description: `Browse all ${TOOLS.length} free A2Tool tools: image compressor, resizer, converter, word counter, EMI & GST calculators, JSON formatter, QR code generator and more.`,
+  path: "/tools",
+  keywords: ["online tools", "free online tools", "image tools", "text tools", "calculators", "developer tools"],
+});
 
-
-export const metadata: Metadata = {
-  title: {
-    default: 'All Tools – Free Online Tools for Text, Image & Calculators',
-    template: '%s | A2Tool',
-  },
-  description:
-    'Explore all free online tools by A2Tool including text tools, image tools, utility tools, and calculators. Fast, secure, and easy to use.',
-  keywords: [
-    'online tools',
-    'free online tools',
-    'text tools',
-    'image tools',
-    'calculator tools',
-    'utility tools',
-    'A2Tool tools',
-  ],
-  alternates: {
-    canonical: 'https://a2tool.com/tools/',
-  },
-  openGraph: {
-    title: 'All Tools – Free Online Tools by A2Tool',
-    description:
-      'Access all free online tools including text, image, utility, and calculator tools at A2Tool.',
-    url: 'https://a2tool.com/tools/',
-    siteName: 'A2Tool',
-    images: [
-      {
-        url: '/og-image.png',
-        width: 1200,
-        height: 630,
-        alt: 'A2Tool – Free Online Tools',
-      },
-    ],
-    type: 'website',
-  },
-}
-export default function  Page() {
-  return  <ToolPage />;
+export default function ToolsPage() {
+  return (
+    <>
+      <JsonLd
+        data={[
+          itemListLd("All A2Tool tools", TOOLS),
+          breadcrumbLd([
+            { name: "Home", path: "/" },
+            { name: "Tools", path: "/tools" },
+          ]),
+        ]}
+      />
+      <section className="border-b border-slate-200 bg-white/60 dark:border-slate-800 dark:bg-slate-900/40">
+        <div className="container-page py-12 text-center sm:py-16">
+          <h1 className="text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white sm:text-5xl">All free online tools</h1>
+          <p className="mx-auto mt-4 max-w-2xl text-lg text-slate-600 dark:text-slate-400">
+            {TOOLS.length} fast, private tools that run entirely in your browser. Pick a category or search below.
+          </p>
+          <div className="mt-8 flex flex-wrap justify-center gap-3">
+            {CATEGORY_ORDER.map((k) => {
+              const c = CATEGORIES[k];
+              const Icon = c.icon;
+              return (
+                <Link key={k} href={c.path} className="btn-secondary rounded-full">
+                  <Icon className="h-4 w-4" aria-hidden="true" /> {c.name}
+                  <span className="text-slate-400">({toolsIn(k).length})</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      </section>
+      <div className="container-page py-12">
+        <h2 className="sr-only">Browse all tools</h2>
+        <ToolExplorer syncUrl />
+      </div>
+    </>
+  );
 }

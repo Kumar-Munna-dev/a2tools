@@ -1,191 +1,149 @@
 "use client";
 
-import React, { useState } from "react";
-import {
-  Download,
-  RefreshCw,
-  Settings2,
-  SlidersHorizontal,
-  Loader2,
-  Image as ImageIcon,
-} from "lucide-react";
-import ImageDropzone from "@/app/components/ImageDropzone";
-import useImageCompressor from "./useImageCompressor";
-import ToolLayout from "@/app/components/ToolLayout";
+import { useState } from "react";
+import imageCompression from "browser-image-compression";
+import { Download, Loader2, Trash2, Archive, Zap } from "lucide-react";
+import { Alert, Panel, Segmented, Slider, Stat, Toggle, downloadBlob, formatBytes, baseName } from "@/app/components/ui/tool-ui";
+import { ImageDrop } from "../shared";
+
+type Item = { id: number; file: File; preview: string; out?: Blob; status: "ready" | "working" | "done" | "error" };
+type Fmt = "same" | "image/jpeg" | "image/webp" | "image/png";
+let nextId = 1;
+
+const extOf = (mime: string) => (mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : mime === "image/png" ? "png" : "img");
 
 export default function ImageCompressor() {
-  const {
-    file,
-    compressedFile,
-    previewUrl,
-    compressedUrl,
-    loading,
-    quality,
-    maxWidth,
-    error,
-    savingsPercent,
-    formatSize,
-    setQuality,
-    setMaxWidth,
-    handleFileChange,
-    handleApplySettings,
-    downloadCompressedImage,
-    reset,
-  } = useImageCompressor();
+  const [items, setItems] = useState<Item[]>([]);
+  const [mode, setMode] = useState<"quality" | "size">("quality");
+  const [quality, setQuality] = useState(75);
+  const [targetKb, setTargetKb] = useState(200);
+  const [maxDim, setMaxDim] = useState(2560);
+  const [limitDim, setLimitDim] = useState(true);
+  const [format, setFormat] = useState<Fmt>("same");
+  const [keepExif, setKeepExif] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  // Local state for immediate typing in inputs before applying
-  const [localQuality, setLocalQuality] = useState(Math.round(quality * 100));
-  const [localWidth, setLocalWidth] = useState(maxWidth);
+  const add = (files: File[]) =>
+    setItems((cur) => [
+      ...cur,
+      ...files.filter((f) => f.type.startsWith("image/") && f.type !== "image/svg+xml").map((file) => ({ id: nextId++, file, preview: URL.createObjectURL(file), status: "ready" as const })),
+    ]);
 
-  // Sync back to hook state when applied
-  const applyNewSettings = () => {
-    setQuality(localQuality / 100);
-    setMaxWidth(localWidth);
-    setTimeout(() => {
-      handleApplySettings();
-    }, 0);
+  const outType = (f: File) => (format === "same" ? (["image/jpeg", "image/png", "image/webp"].includes(f.type) ? f.type : "image/jpeg") : format);
+
+  const run = async () => {
+    setBusy(true);
+    for (const it of items) {
+      setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, status: "working" } : x)));
+      try {
+        const out = await imageCompression(it.file, {
+          maxSizeMB: mode === "size" ? targetKb / 1024 : Infinity,
+          maxWidthOrHeight: limitDim ? maxDim : undefined,
+          initialQuality: mode === "quality" ? quality / 100 : 0.9,
+          alwaysKeepResolution: !limitDim,
+          fileType: outType(it.file),
+          useWebWorker: true,
+          // self-hosted copy of the worker library (no third-party CDN; keeps the CSP strict)
+          libURL: `${window.location.origin}/vendor/browser-image-compression.js`,
+          preserveExif: keepExif,
+        });
+        // never hand back a bigger file than the user started with
+        const best = out.size < it.file.size || outType(it.file) !== it.file.type ? out : it.file;
+        setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, out: best, status: "done" } : x)));
+      } catch {
+        setItems((cur) => cur.map((x) => (x.id === it.id ? { ...x, status: "error" } : x)));
+      }
+    }
+    setBusy(false);
   };
 
+  const nameFor = (it: Item) => `${baseName(it.file.name)}-compressed.${extOf(it.out?.type || outType(it.file))}`;
+  const done = items.filter((i) => i.out);
+  const before = done.reduce((s, i) => s + i.file.size, 0);
+  const after = done.reduce((s, i) => s + (i.out?.size ?? 0), 0);
+
+  const zipAll = async () => {
+    const JSZip = (await import("jszip")).default;
+    const zip = new JSZip();
+    done.forEach((i) => zip.file(nameFor(i), i.out!));
+    downloadBlob(await zip.generateAsync({ type: "blob" }), "compressed-images.zip");
+  };
+
+  const settingsChanged = () => setItems((cur) => cur.map((x) => ({ ...x, out: undefined, status: "ready" })));
+
   return (
-    <ToolLayout
-      title="Image Compressor"
-      description="Upload JPG, PNG, or WEBP files and reduce file size without losing clarity instantly in your browser."
-      toolType="Image"
-    >
-      <div className="space-y-8">
-        {/* Error State */}
-        {error ? (
-          <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-800 dark:bg-red-900/30 dark:text-red-300">
-            {error}
-          </div>
-        ) : null}
-
-        {/* Upload State */}
-        {!file ? (
-          <ImageDropzone onFileSelect={handleFileChange} accept="image/*" maxSizeMB={10} />
-        ) : (
-          <div className="grid gap-8 lg:grid-cols-3">
-            {/* Left: Previews */}
-            <div className="lg:col-span-2 space-y-6">
-              <div className="flex flex-col md:flex-row md:items-center md:justify-between bg-slate-50 dark:bg-slate-900/50 p-4 rounded-xl border border-slate-200 dark:border-slate-800">
-                <div>
-                  <p className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate max-w-xs">{file.name}</p>
-                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">Original size: {formatSize(file.size)}</p>
-                </div>
-                <button
-                  onClick={reset}
-                  className="mt-3 md:mt-0 inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700"
-                >
-                  <RefreshCw size={16} />
-                  Start Over
-                </button>
-              </div>
-
-              <div className="relative">
-                {loading && (
-                  <div className="absolute inset-0 z-10 flex flex-col items-center justify-center rounded-xl bg-slate-50/80 backdrop-blur-sm dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800">
-                    <Loader2 className="h-8 w-8 animate-spin text-indigo-600 dark:text-indigo-400" />
-                    <p className="mt-3 text-sm font-medium text-slate-700 dark:text-slate-300">Compressing image...</p>
-                  </div>
-                )}
-
-                <div className="grid gap-6 md:grid-cols-2">
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950">
-                    <p className="text-xs uppercase font-bold text-slate-500 dark:text-slate-400 mb-3">Original</p>
-                    {previewUrl ? (
-                      <img src={previewUrl} alt="Original" className="w-full max-h-56 rounded-lg object-contain bg-slate-100 dark:bg-slate-900" />
-                    ) : (
-                      <div className="h-56 rounded-lg bg-slate-100 dark:bg-slate-900 animate-pulse" />
-                    )}
-                  </div>
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950 relative overflow-hidden">
-                    <div className="flex items-center justify-between mb-3">
-                      <p className="text-xs uppercase font-bold text-slate-500 dark:text-slate-400">Compressed</p>
-                      {savingsPercent > 0 && (
-                        <span className="rounded bg-green-100 px-2 py-0.5 text-xs font-bold text-green-700 dark:bg-green-900/40 dark:text-green-400">{savingsPercent}% Smaller</span>
-                      )}
-                    </div>
-                    {compressedUrl ? (
-                      <img src={compressedUrl} alt="Compressed" className="w-full max-h-56 rounded-lg object-contain bg-slate-100 dark:bg-slate-900" />
-                    ) : (
-                      <div className="h-56 rounded-lg bg-slate-100 dark:bg-slate-900 animate-pulse" />
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <button
-                onClick={downloadCompressedImage}
-                disabled={!compressedFile || loading}
-                className="w-full rounded-xl bg-indigo-600 px-5 py-4 text-sm font-bold text-white shadow hover:bg-indigo-700 transition disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-              >
-                <Download size={18} />
-                Download Compressed Image ({compressedFile ? formatSize(compressedFile.size) : "-"})
-              </button>
-            </div>
-
-            {/* Right: Controls */}
-            <aside className="space-y-6">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-900/50">
-                <div className="flex items-center gap-2 mb-4 text-slate-900 dark:text-slate-100">
-                  <Settings2 size={18} className="text-indigo-600 dark:text-indigo-400" />
-                  <h3 className="font-bold">Settings</h3>
-                </div>
-
-                <div className="space-y-5">
-                  <div className="space-y-2">
-                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 flex justify-between">
-                      Quality (%)
-                      <span className="text-indigo-600 dark:text-indigo-400">{localQuality}%</span>
-                    </label>
-                    <div className="flex gap-3">
-                      <input
-                        type="range"
-                        min="1"
-                        max="100"
-                        value={localQuality}
-                        onChange={(e) => setLocalQuality(Number(e.target.value))}
-                        className="w-full accent-indigo-600"
-                      />
-                      <input
-                        type="number"
-                        min="1"
-                        max="100"
-                        value={localQuality}
-                        onChange={(e) => setLocalQuality(Number(e.target.value))}
-                        className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 outline-none focus:border-indigo-500"
-                      />
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <label className="text-sm font-semibold text-slate-700 dark:text-slate-300 flex justify-between">
-                      Max Width (px)
-                    </label>
-                    <input
-                      type="number"
-                      min="100"
-                      max="10000"
-                      value={localWidth}
-                      onChange={(e) => setLocalWidth(Number(e.target.value))}
-                      className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100 outline-none focus:border-indigo-500"
-                    />
-                  </div>
-
-                  <button
-                    disabled={loading || (localQuality === Math.round(quality * 100) && localWidth === maxWidth)}
-                    onClick={applyNewSettings}
-                    className="w-full rounded-lg bg-slate-900 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-slate-800 disabled:opacity-50 disabled:cursor-not-allowed dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white flex items-center justify-center gap-2"
-                  >
-                    <SlidersHorizontal size={16} />
-                    Apply Changes
-                  </button>
-                </div>
-              </div>
-            </aside>
+    <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
+      <div className="space-y-4">
+        <ImageDrop multiple onFiles={add} />
+        {done.length > 0 && (
+          <div className="grid grid-cols-3 gap-3">
+            <Stat label="Before" value={formatBytes(before)} />
+            <Stat label="After" value={formatBytes(after)} />
+            <Stat accent label="Saved" value={`${Math.max(0, Math.round((1 - after / before) * 100))}%`} sub={formatBytes(Math.max(0, before - after))} />
           </div>
         )}
+        {items.length > 0 && (
+          <Panel
+            title={`${items.length} image${items.length > 1 ? "s" : ""}`}
+            actions={
+              <div className="flex gap-2">
+                {done.length > 1 && <button type="button" onClick={zipAll} className="btn-secondary btn-sm"><Archive className="h-4 w-4" /> ZIP all</button>}
+                <button type="button" onClick={() => { items.forEach((i) => URL.revokeObjectURL(i.preview)); setItems([]); }} className="btn-ghost btn-sm"><Trash2 className="h-4 w-4" /> Clear</button>
+              </div>
+            }
+          >
+            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+              {items.map((it) => {
+                const saved = it.out ? Math.round((1 - it.out.size / it.file.size) * 100) : 0;
+                return (
+                  <li key={it.id} className="flex items-center gap-3 py-2.5">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={it.preview} alt="" className="h-12 w-12 shrink-0 rounded-lg object-cover" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-900 dark:text-white">{it.file.name}</p>
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        {formatBytes(it.file.size)}
+                        {it.out && <> → <strong className="text-slate-800 dark:text-slate-200">{formatBytes(it.out.size)}</strong> <span className={saved > 0 ? "text-emerald-600 dark:text-emerald-400" : ""}>({saved > 0 ? `−${saved}%` : "already optimal"})</span></>}
+                        {it.status === "error" && <span className="text-rose-600"> · failed</span>}
+                      </p>
+                    </div>
+                    {it.status === "working" && <Loader2 className="h-4 w-4 animate-spin text-brand-500" />}
+                    {it.out && <button type="button" onClick={() => downloadBlob(it.out!, nameFor(it))} className="btn-secondary btn-sm" aria-label={`Download ${it.file.name}`}><Download className="h-4 w-4" /></button>}
+                    <button type="button" onClick={() => { URL.revokeObjectURL(it.preview); setItems(items.filter((x) => x.id !== it.id)); }} className="btn-ghost btn-sm" aria-label={`Remove ${it.file.name}`}><Trash2 className="h-4 w-4" /></button>
+                  </li>
+                );
+              })}
+            </ul>
+          </Panel>
+        )}
       </div>
-    </ToolLayout>
+
+      <div className="space-y-4 lg:sticky lg:top-20 lg:self-start">
+        <Panel title="Compression settings">
+          <div className="space-y-5">
+            <Segmented ariaLabel="Mode" value={mode} onChange={(v) => { setMode(v); settingsChanged(); }} options={[{ value: "quality", label: "By quality" }, { value: "size", label: "Target size" }]} />
+            {mode === "quality" ? (
+              <Slider label="Quality" value={quality} onChange={(v) => { setQuality(v); settingsChanged(); }} min={10} max={100} suffix="%" />
+            ) : (
+              <label className="block"><span className="label">Max size per image (KB)</span>
+                <input type="number" min={10} value={targetKb} onChange={(e) => { setTargetKb(Math.max(10, +e.target.value || 10)); settingsChanged(); }} className="input" />
+              </label>
+            )}
+            <div>
+              <span className="label">Output format</span>
+              <Segmented ariaLabel="Output format" value={format} onChange={(v) => { setFormat(v); settingsChanged(); }} options={[{ value: "same", label: "Same" }, { value: "image/jpeg", label: "JPG" }, { value: "image/webp", label: "WebP" }, { value: "image/png", label: "PNG" }]} />
+              <p className="hint">WebP is usually 25–35% smaller than JPG at the same quality.</p>
+            </div>
+            <Toggle checked={limitDim} onChange={(v) => { setLimitDim(v); settingsChanged(); }} label="Limit dimensions" description="Downscale very large photos." />
+            {limitDim && <Slider label="Longest side" value={maxDim} onChange={(v) => { setMaxDim(v); settingsChanged(); }} min={320} max={6000} step={40} suffix=" px" />}
+            <Toggle checked={keepExif} onChange={(v) => { setKeepExif(v); settingsChanged(); }} label="Keep EXIF data (JPG)" description="Off removes camera and GPS info for privacy." />
+            <button type="button" onClick={run} disabled={!items.length || busy} className="btn-primary w-full">
+              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : <Zap className="h-4 w-4" />} Compress {items.length > 1 ? `${items.length} images` : "image"}
+            </button>
+          </div>
+        </Panel>
+        {items.some((i) => i.status === "error") && <Alert kind="error">Some images could not be compressed. Try a different format.</Alert>}
+      </div>
+    </div>
   );
 }

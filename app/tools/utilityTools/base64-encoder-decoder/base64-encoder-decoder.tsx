@@ -1,245 +1,154 @@
 "use client";
 
-import React, { useState, useEffect, useCallback } from "react";
-import { motion, AnimatePresence } from "framer-motion";
-import {
-  Copy,
-  Check,
-  Trash2,
-  ArrowRightLeft,
-  Download,
-  Upload,
-  ShieldCheck,
-  FileCode,
-  AlertCircle
-} from "lucide-react";
-import InfoDropdown from "@/app/components/InfoDropdown";
-import RelatedTools from "@/app/components/RelatedTools";
+import { useMemo, useState } from "react";
+import { ArrowDownUp, Download, FileUp, Trash2 } from "lucide-react";
+import { Alert, CopyButton, FileDrop, Panel, Segmented, Toggle, downloadBlob, downloadText, formatBytes } from "@/app/components/ui/tool-ui";
 
-export default function Base64Converter() {
-  const [input, setInput] = useState("");
-  const [output, setOutput] = useState("");
+const enc = new TextEncoder();
+const dec = new TextDecoder("utf-8", { fatal: true });
+
+function bytesToB64(bytes: Uint8Array) {
+  let bin = "";
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+function b64ToBytes(b64: string) {
+  let s = b64.replace(/^data:[^,]*,/, "").replace(/\s+/g, "").replace(/-/g, "+").replace(/_/g, "/");
+  while (s.length % 4) s += "=";
+  const bin = atob(s);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out;
+}
+const urlSafe = (s: string) => s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+function sniff(bytes: Uint8Array): { mime: string; ext: string } {
+  const h = [...bytes.slice(0, 12)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  if (h.startsWith("89504e47")) return { mime: "image/png", ext: "png" };
+  if (h.startsWith("ffd8ff")) return { mime: "image/jpeg", ext: "jpg" };
+  if (h.startsWith("47494638")) return { mime: "image/gif", ext: "gif" };
+  if (h.startsWith("52494646") && h.slice(16, 24) === "57454250") return { mime: "image/webp", ext: "webp" };
+  if (h.startsWith("25504446")) return { mime: "application/pdf", ext: "pdf" };
+  if (h.startsWith("504b0304")) return { mime: "application/zip", ext: "zip" };
+  return { mime: "application/octet-stream", ext: "bin" };
+}
+
+export default function Base64Tool() {
   const [mode, setMode] = useState<"encode" | "decode">("encode");
-  const [isUrlSafe, setIsUrlSafe] = useState(false);
-  const [copySuccess, setCopySuccess] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [input, setInput] = useState("");
+  const [safe, setSafe] = useState(false);
+  const [wrap, setWrap] = useState(false);
+  const [file, setFile] = useState<{ name: string; size: number; type: string; b64: string } | null>(null);
+  const [dataUri, setDataUri] = useState(true);
 
-  // --- High-Performance Conversion Logic ---
-  const processBase64 = useCallback((text: string, currentMode: "encode" | "decode", urlSafe: boolean) => {
-    if (!text) {
-      setOutput("");
-      setError(null);
-      return;
+  const result = useMemo(() => {
+    if (mode === "encode") {
+      if (!input) return { text: "" };
+      let out = bytesToB64(enc.encode(input));
+      if (safe) out = urlSafe(out);
+      if (wrap) out = out.replace(/(.{76})/g, "$1\n");
+      return { text: out };
     }
-
+    if (!input.trim()) return { text: "" };
     try {
-      if (currentMode === "encode") {
-        // Encode UTF-8 to Base64
-        const bytes = new TextEncoder().encode(text);
-        const binString = Array.from(bytes, (byte) => String.fromCharCode(byte)).join("");
-        let b64 = btoa(binString);
-
-        if (urlSafe) {
-          b64 = b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-        }
-        setOutput(b64);
-        setError(null);
-      } else {
-        // Decode Base64 to UTF-8
-        let normalized = text.trim();
-        if (urlSafe) {
-          normalized = normalized.replace(/-/g, "+").replace(/_/g, "/");
-          while (normalized.length % 4) normalized += "=";
-        }
-
-        const binString = atob(normalized);
-        const bytes = Uint8Array.from(binString, (m) => m.charCodeAt(0));
-        setOutput(new TextDecoder().decode(bytes));
-        setError(null);
+      const bytes = b64ToBytes(input);
+      try {
+        return { text: dec.decode(bytes), bytes };
+      } catch {
+        return { text: "", bytes, binary: sniff(bytes) };
       }
-    } catch (err) {
-      setError(currentMode === "decode" ? "Invalid Base64 string detected" : "Conversion failed");
-      setOutput("");
+    } catch {
+      return { error: "This is not valid Base64. Check for missing or extra characters." };
     }
-  }, []);
+  }, [input, mode, safe, wrap]);
 
-  // Effect for live conversion
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      processBase64(input, mode, isUrlSafe);
-    }, 100); // Debounce
-    return () => clearTimeout(timer);
-  }, [input, mode, isUrlSafe, processBase64]);
-
-  const handleCopy = () => {
-    navigator.clipboard.writeText(output);
-    setCopySuccess(true);
-    setTimeout(() => setCopySuccess(false), 2000);
+  const onFile = async (files: File[]) => {
+    const f = files[0];
+    const buf = new Uint8Array(await f.arrayBuffer());
+    setFile({ name: f.name, size: f.size, type: f.type || "application/octet-stream", b64: bytesToB64(buf) });
   };
 
-  const handleSwap = () => {
-    setMode(mode === "encode" ? "decode" : "encode");
-    setInput(output);
-    setOutput(input);
-  };
-
-  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = (event) => {
-      const result = event.target?.result as string;
-      // Remove the Data URI prefix (e.g., "data:image/png;base64,")
-      const base64 = result.split(",")[1];
-      setMode("decode");
-      setInput(base64);
-    };
-    reader.readAsDataURL(file);
-  };
-
-  const downloadOutput = () => {
-    const element = document.createElement("a");
-    const file = new Blob([output], { type: "text/plain" });
-    element.href = URL.createObjectURL(file);
-    element.download = `base64-${mode === "encode" ? "encoded" : "decoded"}.txt`;
-    document.body.appendChild(element);
-    element.click();
-  };
+  const fileOut = file ? (dataUri ? `data:${file.type};base64,${file.b64}` : safe ? urlSafe(file.b64) : file.b64) : "";
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 15 }}
-      animate={{ opacity: 1, y: 0 }}
-      className=" flex flex-col items-center gap-10 sm:p-6 sm:flex-row sm:items-start dark:bg-slate-950 dark:text-slate-50"
-    >
-      <div className="flex flex-col gap-5 p-5 w-screen order-2 sm:order-2">
-        {/* Main Workspace */}
-        <div className="lg:col-span-2 space-y-6">
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Segmented ariaLabel="Mode" value={mode} onChange={(m) => { setMode(m); setInput(""); }} options={[{ value: "encode", label: "Encode" }, { value: "decode", label: "Decode" }]} />
+        <div className="flex flex-wrap gap-x-6">
+          <Toggle checked={safe} onChange={setSafe} label="URL-safe" />
+          {mode === "encode" && <Toggle checked={wrap} onChange={setWrap} label="Wrap at 76 chars (MIME)" />}
+        </div>
+      </div>
 
-          {/* Mode Header */}
-          <div className="rounded-3xl p-4 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex bg-slate-100 dark:bg-slate-800 p-1 rounded-2xl">
-              <button
-                onClick={() => setMode("encode")}
-                className={`px-6 py-2 rounded-xl text-sm font-bold transition-all ${mode === "encode" ? "shadow-md text-blue-600" : "text-slate-500"}`}
-              >
-                Encode
-              </button>
-              <button
-                onClick={() => setMode("decode")}
-                className={`px-6 py-2 rounded-xl text-sm font-bold transition-all ${mode === "decode" ? " shadow-md text-blue-600" : "text-slate-500"}`}
-              >
-                Decode
-              </button>
-            </div>
-
-            <div className="flex items-center gap-4">
-              <label className="flex items-center gap-2 cursor-pointer group">
-                <div className={`w-10 h-5 rounded-full relative transition-colors ${isUrlSafe ? 'bg-blue-500' : 'bg-slate-300 dark:bg-slate-700'}`}>
-                  <input type="checkbox" className="hidden" checked={isUrlSafe} onChange={() => setIsUrlSafe(!isUrlSafe)} />
-                  <div className={`absolute top-1 w-3 h-3 bg-white rounded-full transition-all ${isUrlSafe ? 'left-6' : 'left-1'}`} />
-                </div>
-                <span className="text-xs font-bold text-slate-500 uppercase">URL Safe</span>
-              </label>
-
-              <button onClick={handleSwap} className="p-2 border hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors text-slate-400" title="Swap Input/Output">
-                <ArrowRightLeft size={20} />
-              </button>
-            </div>
-          </div>
-
-          {/* Input Area */}
-          <div className="space-y-2">
-            <div className="flex justify-between items-end px-2">
-              <label className="text-sm font-black uppercase tracking-widest">
-                {mode === "encode" ? "Plain Text / String" : "Base64 String"}
-              </label>
-              <span className="text-xs font-mono">{input.length} characters</span>
-            </div>
-            <div className="relative group">
-              <textarea
-                value={input}
-                onChange={(e) => setInput(e.target.value)}
-                className="w-full h-48 md:h-64  border-2 border-slate-200 rounded-3xl p-6 text-lg font-mono outline-none focus:border-blue-500 transition-all resize-none shadow-sm"
-                placeholder={`Enter ${mode === "encode" ? "text" : "base64"} to convert...`}
-              />
-              <div className="absolute bottom-4 right-4 flex gap-2">
-                <label className="p-2 rounded-xl cursor-pointer transition-colors">
-                  <Upload size={18} />
-                  <input type="file" className="hidden" onChange={handleFileUpload} />
-                </label>
-                <button onClick={() => setInput("")} className="p-2 hover:bg-rose-100 hover:text-rose-600 rounded-xl transition-colors">
-                  <Trash2 size={18} />
+      <div className="grid gap-6 lg:grid-cols-2">
+        <Panel
+          title={mode === "encode" ? "Text to encode" : "Base64 to decode"}
+          actions={<button type="button" onClick={() => setInput("")} disabled={!input} className="btn-ghost btn-sm"><Trash2 className="h-4 w-4" /> Clear</button>}
+        >
+          <label htmlFor="b64-in" className="sr-only">Input</label>
+          <textarea id="b64-in" value={input} onChange={(e) => setInput(e.target.value)} placeholder={mode === "encode" ? "Type or paste text (UTF-8 supported: हिन्दी, emoji 🎉…)" : "Paste Base64 or a data: URI…"} className="textarea min-h-[280px]" spellCheck={false} />
+          <p className="hint">{input.length.toLocaleString()} characters</p>
+        </Panel>
+        <Panel
+          title={mode === "encode" ? "Base64 output" : "Decoded output"}
+          actions={
+            <>
+              {result.text && (
+                <button type="button" onClick={() => { setMode(mode === "encode" ? "decode" : "encode"); setInput(result.text!); }} className="btn-secondary btn-sm" title="Swap">
+                  <ArrowDownUp className="h-4 w-4" />
                 </button>
-              </div>
-            </div>
-          </div>
-
-          {/* Output Area */}
-          <div className="space-y-2">
-            <div className="flex justify-between items-end px-2">
-              <label className="text-sm font-black uppercase tracking-widest">Result</label>
-              <div className="flex gap-4">
-                <button onClick={handleCopy} className="flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-400 transition-colors uppercase">
-                  {copySuccess ? <><Check size={14} /> Copied</> : <><Copy size={14} /> Copy</>}
+              )}
+              <CopyButton text={result.text ?? ""} size="sm" />
+              {"bytes" in result && result.bytes && (
+                <button type="button" onClick={() => downloadBlob(new Blob([result.bytes as BlobPart], { type: result.binary?.mime ?? "text/plain" }), `decoded.${result.binary?.ext ?? "txt"}`)} className="btn-secondary btn-sm">
+                  <Download className="h-4 w-4" /> File
                 </button>
-                <button onClick={downloadOutput} className="flex items-center gap-1.5 text-xs font-bold transition-colors uppercase">
-                  <Download size={14} /> Download
-                </button>
-              </div>
-            </div>
-            <div className={`w-full min-h-[12rem] border-2 border-dashed rounded-3xl p-6 font-mono text-lg break-all transition-colors ${error ? 'border-rose-300 bg-rose-50 dark:bg-rose-900/10' : 'border-slate-200'}`}>
-              {error ? (
-                <div className="flex flex-col items-center justify-center h-full gap-2 py-8">
-                  <AlertCircle size={32} />
-                  <p className="font-bold">{error}</p>
-                </div>
-              ) : output ? (
-                output
-              ) : (
-                <span className="italic">Result will appear here...</span>
+              )}
+              {mode === "encode" && result.text && (
+                <button type="button" onClick={() => downloadText(result.text!, "base64.txt")} className="btn-secondary btn-sm"><Download className="h-4 w-4" /></button>
+              )}
+            </>
+          }
+        >
+          {"error" in result && result.error ? (
+            <Alert kind="error">{result.error}</Alert>
+          ) : "binary" in result && result.binary ? (
+            <div className="space-y-3">
+              <Alert kind="info">Decoded data is binary ({result.binary.mime}, {formatBytes(result.bytes!.length)}). Download it as a file.</Alert>
+              {result.binary.mime.startsWith("image/") && (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={URL.createObjectURL(new Blob([result.bytes as BlobPart], { type: result.binary.mime }))} alt="Decoded preview" className="checkerboard max-h-64 rounded-xl border border-slate-200 dark:border-slate-800" />
               )}
             </div>
-          </div>
-          {/* Sidebar */}
-        <aside className="space-y-6">
-          <div className="rounded-3xl p-6 border border-slate-200 shadow-sm">
-            <h3 className="font-black text-sm uppercase tracking-widest mb-4 flex items-center gap-2">
-              <ShieldCheck size={18} /> Why use this tool?
-            </h3>
-            <ul className="space-y-4">
-              {[
-                { icon: FileCode, title: "UTF-8 Support", desc: "Encodes emojis and special characters correctly." },
-                { icon: ShieldCheck, title: "100% Client-Side", desc: "Data never leaves your browser. Safe for sensitive keys." },
-                { icon: Upload, title: "File Support", desc: "Quickly convert small files to Base64 data URIs." }
-              ].map((item, i) => (
-                <li key={i} className="flex gap-3">
-                  <div className="mt-1 text-blue-500"><item.icon size={18} /></div>
-                  <div>
-                    <p className="text-sm font-bold">{item.title}</p>
-                    <p className="text-xs dark:text-slate-500">{item.desc}</p>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          </div>
-        </aside>
-
-          {/* SEO / Info */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-8">
-            <InfoDropdown title="What is Base64 Encoding?" content="Base64 is a binary-to-text encoding scheme that represents binary data in an ASCII string format. It is commonly used when there is a need to encode binary data that needs be stored and transferred over media that are designed to deal with textual data." />
-            <InfoDropdown title="When to use URL-Safe Base64?" content="Standard Base64 contains '+' and '/' characters, which have special meanings in URLs. URL-Safe Base64 replaces these with '-' and '_' respectively, making the result safe for use in web addresses and file names." />
-          </div>
-        </div>
-
-        
+          ) : (
+            <>
+              <label htmlFor="b64-out" className="sr-only">Output</label>
+              <textarea id="b64-out" value={result.text ?? ""} readOnly className="textarea min-h-[280px] bg-slate-50 dark:bg-slate-900" placeholder="Result appears instantly." />
+              <p className="hint">{(result.text ?? "").length.toLocaleString()} characters</p>
+            </>
+          )}
+        </Panel>
       </div>
-            {/* Here Moblie card */}
-      <div className="order-2  sm:order-1">
-        <RelatedTools currentTool="Utility" />
-      </div>
-    </motion.div>
 
+      <Panel title={<span className="flex items-center gap-2"><FileUp className="h-4 w-4" /> File to Base64</span>}>
+        {!file ? (
+          <FileDrop onFiles={onFile} title="Drop any file to convert it to Base64" hint="Images, PDFs, fonts… processed locally" compact />
+        ) : (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-sm text-slate-700 dark:text-slate-300">
+                <strong>{file.name}</strong> · {formatBytes(file.size)} → {formatBytes(fileOut.length)} of Base64
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <Toggle checked={dataUri} onChange={setDataUri} label="Data URI" />
+                <CopyButton text={fileOut} size="sm" />
+                <button type="button" onClick={() => setFile(null)} className="btn-ghost btn-sm">Remove</button>
+              </div>
+            </div>
+            <textarea readOnly value={fileOut.length > 200000 ? fileOut.slice(0, 200000) + "…(truncated preview — use Copy)" : fileOut} className="textarea min-h-40 bg-slate-50 text-xs dark:bg-slate-900" aria-label="File Base64" />
+          </div>
+        )}
+      </Panel>
+    </div>
   );
 }
